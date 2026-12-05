@@ -43,6 +43,7 @@ public sealed partial class SettingsPage : Page
             AzureEndpointBox.Text = s.Credentials.AzureEndpoint ?? string.Empty;
             GoogleKeyBox.Password = s.Credentials.GoogleApiKey ?? string.Empty;
 
+            FallbackEdgeCheck.IsChecked = s.FallbackProviders.Contains("edge");
             FallbackMyMemoryCheck.IsChecked = s.FallbackProviders.Contains("mymemory");
             FallbackAzureCheck.IsChecked = s.FallbackProviders.Contains("azure");
             FallbackGoogleCheck.IsChecked = s.FallbackProviders.Contains("google");
@@ -85,12 +86,13 @@ public sealed partial class SettingsPage : Page
     private AppSettingsDto CollectSettingsFromForm()
     {
         var fallbacks = new List<string>();
+        if (FallbackEdgeCheck.IsChecked == true) fallbacks.Add("edge");
         if (FallbackMyMemoryCheck.IsChecked == true) fallbacks.Add("mymemory");
         if (FallbackAzureCheck.IsChecked == true) fallbacks.Add("azure");
         if (FallbackGoogleCheck.IsChecked == true) fallbacks.Add("google");
 
-        string providerId = (ProviderCombo.SelectedItem as ProviderOption)?.Id ?? "mymemory";
-        string ttsMode = (TtsModeCombo.SelectedItem as TtsModeOption)?.Id ?? "auto";
+        string providerId = (ProviderCombo.SelectedItem as ProviderOption)?.Id ?? "edge";
+        string ttsMode = (TtsModeCombo.SelectedItem as TtsModeOption)?.Id ?? "edge_hoaimy";
 
         return new AppSettingsDto
         {
@@ -146,7 +148,10 @@ public sealed partial class SettingsPage : Page
     private async void TestTtsBtn_Click(object sender, RoutedEventArgs e)
     {
         TestTtsBtn.IsEnabled = false;
-        TestTtsResultText.Text = "Đang tổng hợp và phát giọng đọc tiếng Việt (lần đầu có thể mất ~20 giây để nạp mô hình)...";
+        string selectedMode = (TtsModeCombo.SelectedItem as TtsModeOption)?.Id ?? ViewModel.Settings.TtsExecutionMode;
+        TestTtsResultText.Text = selectedMode.StartsWith("edge", StringComparison.OrdinalIgnoreCase)
+            ? "Đang tổng hợp và phát giọng đọc Microsoft Edge TTS trực tuyến..."
+            : "Đang tổng hợp và phát giọng đọc tiếng Việt (lần đầu có thể mất ~20 giây để nạp mô hình)...";
         try
         {
             var (_, msgVi) = await ViewModel.TestTtsPlaybackAsync();

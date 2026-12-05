@@ -2,17 +2,17 @@
 
 🌐 **Ngôn ngữ / Language**: **Tiếng Việt** | [English](README.en.md)
 
-**LumaTranslate** là ứng dụng dịch phụ đề vùng màn hình thời gian thực và đọc thuyết minh tiếng Việt cục bộ dành cho Windows 11, lấy cảm hứng từ LunaTranslator. Ứng dụng kết hợp giao diện **WinUI 3 (C#)** chuẩn Fluent bằng tiếng Việt, nhân xử lý thời gian thực **Rust + Tokio**, nhận diện chữ **PaddleOCR PP-OCRv5 Mobile ưu tiên CUDA**, **dịch đám mây sang tiếng Việt (`vi`)** và tổng hợp giọng nói cục bộ **VieNeu-TTS v3 Turbo (`48 kHz`)**.
+**LumaTranslate** là ứng dụng dịch phụ đề vùng màn hình thời gian thực và đọc thuyết minh tiếng Việt dành cho Windows 11, lấy cảm hứng từ LunaTranslator. Ứng dụng kết hợp giao diện **WinUI 3 (C#)** chuẩn Fluent bằng tiếng Việt, nhân xử lý thời gian thực **Rust + Tokio**, nhận diện chữ **PaddleOCR PP-OCRv5 Mobile ưu tiên CUDA**, **dịch đám mây sang tiếng Việt (`vi`)** (mặc định **Microsoft Edge Translate** + dự phòng **MyMemory**) và tổng hợp giọng nói tiếng Việt qua **Microsoft Edge TTS trực tuyến** (mặc định, 0 MB VRAM) hoặc **VieNeu-TTS v3 Turbo (`48 kHz`)** cục bộ.
 
 ## Tính năng nổi bật
 
 - **Chụp nhiều vùng & đa màn hình**: Kéo chọn một hoặc nhiều vùng phụ đề trên các màn hình có tỷ lệ phóng đại DPI khác nhau, vận hành trên `Windows.Graphics.Capture` kết hợp cắt vùng trực tiếp trên GPU qua `Direct3D 11` (`CopySubresourceRegion`).
 - **OCR cục bộ ưu tiên CUDA**: Tiến trình **PaddleOCR PP-OCRv5 Mobile** chạy nền liên tục (`paddlepaddle-gpu 3.3.1 cu126`), hỗ trợ tiếng Nhật, tiếng Anh, tiếng Trung giản thể & phồn thể, tiếng Hàn và các ngôn ngữ chữ Latinh (`~36–77 ms` trên GPU RTX 3060 Laptop), tự động chuyển về CPU khi không có GPU rời hoặc khi thiếu VRAM (OOM).
 - **Ổn định phụ đề & lọc nhiễu**: `FrameDiffDetector` bỏ qua các khung hình tĩnh để giảm tải; `OcrStabilizer` chờ hiệu ứng chữ chạy (typewriter) hiển thị trọn câu và lọc hiện tượng nhảy ký tự nhỏ của OCR.
-- **Dịch đám mây chuyên biệt sang tiếng Việt**: Hỗ trợ **MyMemory** (mặc định, không cần API key), **Microsoft Azure Translator** (REST v3.0 chính thức, tương thích gói miễn phí F0) và **Google Cloud Translation** (REST v2 chính thức) kèm xác nhận quyền riêng tư minh bạch, kiểm tra kết nối, gộp yêu cầu trùng đang xử lý và chặn bản dịch cũ trả về muộn.
+- **Dịch đám mây chuyên biệt sang tiếng Việt**: Hỗ trợ **Microsoft Edge Translate** (mặc định, nhanh, không cần API key), **MyMemory** (dự phòng tự động mặc định, không cần API key), **Microsoft Azure Translator** (REST v3.0 chính thức, tương thích gói miễn phí F0) và **Google Cloud Translation** (REST v2 chính thức) kèm xác nhận quyền riêng tư minh bạch, kiểm tra kết nối, gộp yêu cầu trùng đang xử lý và chặn bản dịch cũ trả về muộn.
 - **Bộ nhớ đệm hai tầng & lịch sử hội thoại**: Bộ nhớ đệm LRU giới hạn dung lượng trên RAM kết hợp cơ sở dữ liệu **SQLite WAL** (`%LOCALAPPDATA%\LumaTranslate\data\luma_translate.db`), đi kèm lịch sử bản dịch tiếng Việt hỗ trợ tìm kiếm nhanh.
 - **Lớp phủ phụ đề luôn nổi (Topmost Overlay)**: Cửa sổ phụ đề không viền, trong suốt, cho phép nhấp xuyên qua (click-through) và được loại trừ khỏi luồng chụp màn hình qua `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` cùng bộ lọc chống lặp ngược cấp hai.
-- **Đọc giọng nói tiếng Việt cục bộ tự động (TTS)**: Phát trực tiếp luồng âm thanh `48 kHz` từ **VieNeu-TTS v3 Turbo** (độ trễ đoạn đầu `~186 ms` trên RTX 3060 CUDA, tự động chuyển sang ONNX CPU khi thiếu VRAM) thẳng ra Windows WASAPI với cơ chế ưu tiên phụ đề mới nhất (`latest-subtitle-wins`).
+- **Đọc giọng nói tiếng Việt tự động (TTS)**: Mặc định dùng **Microsoft Edge TTS trực tuyến** thuần Rust (`vi-VN-HoaiMyNeural` / `vi-VN-NamMinhNeural`, khởi động tức thì, 0 MB VRAM), hỗ trợ chuyển đổi sang **VieNeu-TTS v3 Turbo** cục bộ (`48 kHz`, `~186 ms` trên RTX 3060 CUDA hoặc ONNX CPU) phát thẳng ra Windows WASAPI với cơ chế ưu tiên phụ đề mới nhất (`latest-subtitle-wins`).
 
 ## Yêu cầu hệ thống
 

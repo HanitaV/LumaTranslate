@@ -1,8 +1,11 @@
-//! Supervised local VieNeu-TTS v3 Turbo client & latest-subtitle-wins speech scheduler.
-//! Streams 48 kHz `f32le` PCM chunks directly into `AudioPlayer` and supports immediate
-//! mid-sentence interruption and cancellation when newer dialogue arrives.
+//! Hybrid TTS client & latest-subtitle-wins speech scheduler:
+//! - Online pure-Rust Microsoft Edge TTS (`vi-VN-HoaiMyNeural` / `vi-VN-NamMinhNeural`, 0 MB VRAM)
+//! - Local supervised VieNeu-TTS v3 Turbo worker (48 kHz `f32le` PCM)
+
+pub mod edge;
 
 use async_trait::async_trait;
+use crate::edge::EdgeTtsClient;
 use luma_audio::AudioPlayer;
 use luma_core::{
     read_worker_frame, write_worker_frame, TtsExecutionMode, WorkerRuntimeState,
@@ -16,7 +19,7 @@ use std::time::{Duration, Instant};
 use thiserror::Error;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::{mpsc, watch, Mutex};
 
 #[derive(Debug, Error)]
 pub enum TtsClientError {
@@ -76,17 +79,111 @@ impl SupervisedTtsClient {
         audio: Arc<AudioPlayer>,
         timing_tx: Option<mpsc::Sender<SpeechTimingReport>>,
     ) -> Self {
+        Self::with_shared_utterance(
+            config,
+            audio,
+            Arc::new(AtomicU64::new(0)),
+            timing_tx,
+        )
+    }
+
+    pub fn with_shared_utterance(
+        config: TtsWorkerConfig,
+        audio: Arc<AudioPlayer>,
+        latest_utterance_id: Arc<AtomicU64>,
+        timing_tx: Option<mpsc::Sender<SpeechTimingReport>>,
+    ) -> Self {
         Self {
             config: RwLock::new(config),
             audio,
             stdin_tx: Mutex::new(None),
             child_proc: Arc::new(Mutex::new(None)),
             state: Arc::new(RwLock::new(WorkerRuntimeState::default())),
-            latest_utterance_id: Arc::new(AtomicU64::new(0)),
+            latest_utterance_id,
             next_request_id: AtomicU64::new(1),
             last_spoken_text: RwLock::new(None),
             timing_tx,
         }
+    }
+
+    /// Gracefully stop and kill the Python TTS worker without shutting down the shared `AudioPlayer`.
+    pub async fn suspend_worker(&self) {
+        self.stop_all().await;
+        let mut guard = self.stdin_tx.lock().await;
+        if let Some(mut stdin) = guard.take() {
+            let req = serde_json::json!({
+                "cmd": "shutdown",
+                "request_id": self.next_request_id.fetch_add(1, Ordering::Relaxed),
+            });
+            let _ = write_worker_frame(&mut stdin, &req, &[]).await;
+        }
+        self.kill_existing_child().await;
+        self.state.write().ready = false;
+    }
+
+    /// Switch local execution mode and ensure the worker is initialized.
+    pub async fn set_execution_mode_and_init(
+        &self,
+        mode: TtsExecutionMode,
+    ) -> Result<(), TtsClientError> {
+        let changed = {
+            let mut cfg = self.config.write();
+            if cfg.execution_mode == mode {
+                false
+            } else {
+                cfg.execution_mode = mode;
+                true
+            }
+        };
+        if !changed && self.state.read().ready && self.stdin_tx.lock().await.is_some() {
+            return Ok(());
+        }
+        self.stop_all().await;
+        let mut guard = self.stdin_tx.lock().await;
+        if let Some(mut old_stdin) = guard.take() {
+            let req = serde_json::json!({"cmd": "shutdown", "request_id": 0});
+            let _ = write_worker_frame(&mut old_stdin, &req, &[]).await;
+        }
+        self.spawn_worker_locked(&mut guard, false).await
+    }
+
+    async fn speak_utterance_with_id(
+        &self,
+        utterance_id: u64,
+        cleaned: &str,
+    ) -> Result<u64, TtsClientError> {
+        *self.last_spoken_text.write() = Some(cleaned.to_string());
+
+        let mut guard = self.stdin_tx.lock().await;
+        if guard.is_none() || !self.state.read().ready {
+            let is_restart = guard.is_some();
+            self.spawn_worker_locked(&mut guard, is_restart).await?;
+        }
+
+        let req = serde_json::json!({
+            "cmd": "synthesize",
+            "request_id": self.next_request_id.fetch_add(1, Ordering::Relaxed),
+            "utterance_id": utterance_id,
+            "text": cleaned,
+        });
+
+        let send_res = if let Some(ref mut stdin) = *guard {
+            write_worker_frame(stdin, &req, &[]).await
+        } else {
+            Err(luma_core::FramingError::Eof)
+        };
+
+        if send_res.is_err() {
+            tracing::warn!("TTS worker pipe broken; restarting worker and retrying utterance");
+            self.spawn_worker_locked(&mut guard, true).await?;
+            if let Some(ref mut stdin) = *guard {
+                write_worker_frame(stdin, &req, &[])
+                    .await
+                    .map_err(|e| TtsClientError::Ipc(e.to_string()))?;
+            }
+        }
+
+        Ok(utterance_id)
     }
 
     pub async fn initialize(&self) -> Result<(), TtsClientError> {
@@ -321,38 +418,7 @@ impl SpeechSynthesizer for SupervisedTtsClient {
         // Latest-subtitle-wins: immediately stop obsolete playback and advance utterance ID.
         let utterance_id = self.latest_utterance_id.fetch_add(1, Ordering::AcqRel) + 1;
         self.audio.stop_immediately();
-        *self.last_spoken_text.write() = Some(cleaned.to_string());
-
-        let mut guard = self.stdin_tx.lock().await;
-        if guard.is_none() || !self.state.read().ready {
-            let is_restart = guard.is_some();
-            self.spawn_worker_locked(&mut guard, is_restart).await?;
-        }
-
-        let req = serde_json::json!({
-            "cmd": "synthesize",
-            "request_id": self.next_request_id.fetch_add(1, Ordering::Relaxed),
-            "utterance_id": utterance_id,
-            "text": cleaned,
-        });
-
-        let send_res = if let Some(ref mut stdin) = *guard {
-            write_worker_frame(stdin, &req, &[]).await
-        } else {
-            Err(luma_core::FramingError::Eof)
-        };
-
-        if send_res.is_err() {
-            tracing::warn!("TTS worker pipe broken; restarting worker and retrying utterance");
-            self.spawn_worker_locked(&mut guard, true).await?;
-            if let Some(ref mut stdin) = *guard {
-                write_worker_frame(stdin, &req, &[])
-                    .await
-                    .map_err(|e| TtsClientError::Ipc(e.to_string()))?;
-            }
-        }
-
-        Ok(utterance_id)
+        self.speak_utterance_with_id(utterance_id, cleaned).await
     }
 
     async fn stop_all(&self) {
@@ -417,5 +483,133 @@ impl SpeechSynthesizer for SupervisedTtsClient {
         self.kill_existing_child().await;
         self.audio.shutdown();
         self.state.write().ready = false;
+    }
+}
+
+/// Hybrid speech synthesizer coordinating instant pure-Rust Microsoft Edge TTS online voices
+/// and the optional local VieNeu-TTS v3 Turbo Python worker.
+pub struct HybridTtsClient {
+    mode: RwLock<TtsExecutionMode>,
+    audio: Arc<AudioPlayer>,
+    latest_utterance_id: Arc<AtomicU64>,
+    utterance_watch_tx: watch::Sender<u64>,
+    edge: EdgeTtsClient,
+    local: SupervisedTtsClient,
+}
+
+impl HybridTtsClient {
+    pub fn new(
+        initial_mode: TtsExecutionMode,
+        local_config: TtsWorkerConfig,
+        audio: Arc<AudioPlayer>,
+        timing_tx: Option<mpsc::Sender<SpeechTimingReport>>,
+    ) -> Self {
+        let latest_utterance_id = Arc::new(AtomicU64::new(0));
+        let (utterance_watch_tx, _) = watch::channel(0u64);
+        let edge = EdgeTtsClient::new(
+            initial_mode,
+            Arc::clone(&audio),
+            Arc::clone(&latest_utterance_id),
+            utterance_watch_tx.clone(),
+            timing_tx.clone(),
+        );
+        let mut adjusted_local_cfg = local_config;
+        if initial_mode.is_edge_online() {
+            adjusted_local_cfg.execution_mode = TtsExecutionMode::Auto;
+        }
+        let local = SupervisedTtsClient::with_shared_utterance(
+            adjusted_local_cfg,
+            Arc::clone(&audio),
+            Arc::clone(&latest_utterance_id),
+            timing_tx,
+        );
+        Self {
+            mode: RwLock::new(initial_mode),
+            audio,
+            latest_utterance_id,
+            utterance_watch_tx,
+            edge,
+            local,
+        }
+    }
+
+    pub async fn initialize(&self) -> Result<(), TtsClientError> {
+        let cur = *self.mode.read();
+        if cur.is_edge_online() {
+            Ok(())
+        } else {
+            self.local.initialize().await
+        }
+    }
+}
+
+#[async_trait]
+impl SpeechSynthesizer for HybridTtsClient {
+    async fn speak_latest(&self, vietnamese_text: &str) -> Result<u64, TtsClientError> {
+        let cleaned = vietnamese_text.trim();
+        if cleaned.is_empty() {
+            return Ok(0);
+        }
+
+        let utterance_id = self.latest_utterance_id.fetch_add(1, Ordering::AcqRel) + 1;
+        let _ = self.utterance_watch_tx.send(utterance_id);
+        self.audio.stop_immediately();
+
+        let cur = *self.mode.read();
+        if cur.is_edge_online() {
+            self.edge.speak_utterance(utterance_id, cleaned)
+        } else {
+            self.local.speak_utterance_with_id(utterance_id, cleaned).await
+        }
+    }
+
+    async fn stop_all(&self) {
+        let new_floor = self.latest_utterance_id.fetch_add(1, Ordering::AcqRel) + 1;
+        let _ = self.utterance_watch_tx.send(new_floor);
+        self.audio.stop_immediately();
+        if !self.mode.read().is_edge_online() {
+            self.local.stop_all().await;
+        }
+    }
+
+    async fn set_execution_mode(&self, mode: TtsExecutionMode) -> Result<(), TtsClientError> {
+        let prev = *self.mode.read();
+        if prev == mode {
+            return Ok(());
+        }
+        *self.mode.write() = mode;
+
+        let new_floor = self.latest_utterance_id.fetch_add(1, Ordering::AcqRel) + 1;
+        let _ = self.utterance_watch_tx.send(new_floor);
+        self.audio.stop_immediately();
+
+        if mode.is_edge_online() {
+            self.edge.set_mode(mode);
+            if !prev.is_edge_online() {
+                self.local.suspend_worker().await;
+            }
+            Ok(())
+        } else {
+            self.local.set_execution_mode_and_init(mode).await
+        }
+    }
+
+    fn set_volume(&self, volume: f32) {
+        self.audio.set_volume(volume);
+    }
+
+    fn runtime_state(&self) -> WorkerRuntimeState {
+        if self.mode.read().is_edge_online() {
+            self.edge.runtime_state()
+        } else {
+            self.local.runtime_state()
+        }
+    }
+
+    async fn shutdown(&self) {
+        let new_floor = self.latest_utterance_id.fetch_add(1, Ordering::AcqRel) + 1;
+        let _ = self.utterance_watch_tx.send(new_floor);
+        self.local.suspend_worker().await;
+        self.audio.shutdown();
     }
 }

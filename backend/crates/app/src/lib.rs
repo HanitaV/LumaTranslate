@@ -561,7 +561,7 @@ impl PipelineCoordinator {
                 Err(err) => {
                     let _ = self.events_tx.send(IpcServerMessage::PipelineError {
                         code: "TTS_ERROR".into(),
-                        message_vi: format!("Lỗi đọc giọng nói cục bộ: {err}"),
+                        message_vi: format!("Lỗi đọc giọng nói (TTS): {err}"),
                         detail: Some(err.to_string()),
                     });
                 }

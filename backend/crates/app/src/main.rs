@@ -6,7 +6,7 @@ use luma_ipc::{run_named_pipe_server, DEFAULT_PIPE_NAME};
 use luma_ocr_client::{OcrBackend, OcrWorkerConfig, SupervisedOcrClient};
 use luma_storage::LumaStore;
 use luma_translation::CloudTranslationManager;
-use luma_tts_client::{SpeechSynthesizer, SupervisedTtsClient, TtsWorkerConfig};
+use luma_tts_client::{HybridTtsClient, SpeechSynthesizer, TtsWorkerConfig};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -181,12 +181,14 @@ async fn main() -> Result<()> {
     let (timing_tx, timing_rx) = mpsc::channel(32);
 
     let tts_dir = cfg.workers_dir.join("tts");
-    let tts_client = Arc::new(SupervisedTtsClient::new(
+    let initial_tts_mode = saved_settings.tts_execution_mode;
+    let tts_client = Arc::new(HybridTtsClient::new(
+        initial_tts_mode,
         TtsWorkerConfig {
             python_exe: resolve_python_for_worker(cfg.tts_python.as_deref(), "tts", &tts_dir),
             worker_script: tts_dir.join("worker.py"),
             models_dir: cfg.models_dir.join("tts"),
-            execution_mode: saved_settings.tts_execution_mode,
+            execution_mode: initial_tts_mode,
             voice: "Hải Đăng".to_string(),
             min_free_vram_mb: 1400,
         },
@@ -237,13 +239,15 @@ async fn main() -> Result<()> {
         let coord_for_tts = Arc::clone(&coordinator);
         let ev_for_tts = events_tx.clone();
         tokio::spawn(async move {
-            // Brief stagger so OCR reserves its ~600MB CUDA context before TTS inspects free VRAM
-            tokio::time::sleep(Duration::from_millis(1200)).await;
+            if !initial_tts_mode.is_edge_online() {
+                // Brief stagger so OCR reserves its ~600MB CUDA context before TTS inspects free VRAM
+                tokio::time::sleep(Duration::from_millis(1200)).await;
+            }
             if let Err(err) = tts_for_tts.initialize().await {
                 tracing::error!("TTS worker startup init failed: {err}");
                 let _ = ev_for_tts.send(IpcServerMessage::PipelineError {
                     code: "TTS_INIT_ERROR".into(),
-                    message_vi: format!("Lỗi khởi tạo giọng đọc VieNeu-TTS: {err}"),
+                    message_vi: format!("Lỗi khởi tạo giọng đọc TTS: {err}"),
                     detail: Some(err.to_string()),
                 });
             }

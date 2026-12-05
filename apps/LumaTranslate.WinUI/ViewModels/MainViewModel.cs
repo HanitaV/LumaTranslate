@@ -104,16 +104,19 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public static IReadOnlyList<ProviderOption> SupportedProviders { get; } =
     [
-        new("mymemory", "MyMemory (Mặc định • Không cần khóa API)"),
+        new("edge", "Microsoft Edge Translate (Mặc định • Nhanh, không cần khóa API)"),
+        new("mymemory", "MyMemory (Miễn phí • Không cần khóa API)"),
         new("azure", "Azure Translator (REST v3.0 • Hỗ trợ gói F0)"),
         new("google", "Google Cloud Translation (REST v2)"),
     ];
 
     public static IReadOnlyList<TtsModeOption> SupportedTtsModes { get; } =
     [
-        new("auto", "Tự động (Ưu tiên CUDA, chuyển CPU nếu thiếu VRAM)"),
-        new("cuda", "CUDA (PyTorch GPU)"),
-        new("cpu", "CPU (ONNX Runtime)"),
+        new("edge_hoaimy", "Edge TTS Trực tuyến — Nữ Hoài Mỹ (Mặc định • Không tốn VRAM)"),
+        new("edge_namminh", "Edge TTS Trực tuyến — Nam Nam Minh (Không tốn VRAM)"),
+        new("auto", "VieNeu-TTS Cục bộ — Tự động (Ưu tiên CUDA, dự phòng CPU)"),
+        new("cuda", "VieNeu-TTS Cục bộ — CUDA (PyTorch GPU)"),
+        new("cpu", "VieNeu-TTS Cục bộ — CPU (ONNX Runtime)"),
     ];
 
     private readonly BackendProcessManager _processManager = new();
@@ -130,9 +133,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private string _currentVietnameseText = "Chọn một vùng màn hình và nhấn \"Bắt đầu dịch\" để dịch phụ đề sang tiếng Việt.";
     private string _latencySummary = "Độ trễ: —";
     private string _ocrStatusText = "Đang khởi tạo...";
-    private string _ttsStatusText = "VieNeu-TTS: Đang khởi tạo...";
+    private string _ttsStatusText = "Edge TTS: Sẵn sàng...";
     private string _gpuSummaryText = "Đang kiểm tra GPU NVIDIA...";
-    private string _providerStatusText = "MyMemory (Chưa bắt đầu)";
+    private string _providerStatusText = "Microsoft Edge Translate (Chưa bắt đầu)";
     private string _monitoringStatusText = "Đã dừng";
     private string? _bannerMessage;
     private bool _bannerIsError;
@@ -392,7 +395,26 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private void ApplyWorkerStates(WorkerRuntimeStateDto ocr, WorkerRuntimeStateDto tts)
     {
         OcrStatusText = FormatWorkerStateVi("PP-OCRv5 Mobile", ocr);
-        TtsStatusText = FormatWorkerStateVi("VieNeu-TTS v3 Turbo", tts);
+        string ttsDev = (tts.ExecutionDevice ?? string.Empty).Trim().ToLowerInvariant();
+        if (ttsDev.StartsWith("edge"))
+        {
+            if (!string.IsNullOrWhiteSpace(tts.LastError))
+            {
+                TtsStatusText = $"Edge TTS Trực tuyến (Lỗi: {tts.LastError})";
+            }
+            else if (ttsDev == "edge-namminh")
+            {
+                TtsStatusText = "Edge TTS Trực tuyến (Giọng Nam: Nam Minh • Sẵn sàng tức thì)";
+            }
+            else
+            {
+                TtsStatusText = "Edge TTS Trực tuyến (Giọng Nữ: Hoài Mỹ • Sẵn sàng tức thì)";
+            }
+        }
+        else
+        {
+            TtsStatusText = FormatWorkerStateVi("VieNeu-TTS v3 Turbo", tts);
+        }
     }
 
     private static string FormatWorkerStateVi(string modelTitle, WorkerRuntimeStateDto state)
@@ -714,6 +736,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public static string FormatProviderName(string id) =>
         id.ToLowerInvariant() switch
         {
+            "edge" => "Microsoft Edge Translate",
             "azure" => "Azure Translator",
             "google" => "Google Cloud Translation",
             _ => "MyMemory",

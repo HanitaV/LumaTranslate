@@ -137,10 +137,10 @@ public sealed class AppSettingsDto
     public ulong MonitoringIntervalMs { get; set; } = 200;
 
     [JsonPropertyName("active_provider")]
-    public string ActiveProvider { get; set; } = "mymemory";
+    public string ActiveProvider { get; set; } = "edge";
 
     [JsonPropertyName("fallback_providers")]
-    public List<string> FallbackProviders { get; set; } = [];
+    public List<string> FallbackProviders { get; set; } = ["mymemory"];
 
     [JsonPropertyName("credentials")]
     public ProviderCredentialsDto Credentials { get; set; } = new();
@@ -155,7 +155,7 @@ public sealed class AppSettingsDto
     public float TtsVolume { get; set; } = 1.0f;
 
     [JsonPropertyName("tts_execution_mode")]
-    public string TtsExecutionMode { get; set; } = "auto";
+    public string TtsExecutionMode { get; set; } = "edge_hoaimy";
 
     [JsonPropertyName("overlay")]
     public OverlaySettingsDto Overlay { get; set; } = new();

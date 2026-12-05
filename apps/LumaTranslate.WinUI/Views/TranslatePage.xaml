@@ -78,7 +78,7 @@
                         AutomationProperties.AutomationId="QuickTtsToggleButton"
                         Click="QuickTtsToggle_Click"
                         IsChecked="{x:Bind ViewModel.IsTtsEnabled, Mode=OneWay}"
-                        ToolTipService.ToolTip="Bật hoặc tắt tự động đọc giọng nói tiếng Việt (VieNeu-TTS)">
+                        ToolTipService.ToolTip="Bật hoặc tắt tự động đọc giọng nói tiếng Việt (Edge TTS / VieNeu-TTS)">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <SymbolIcon Symbol="Volume" />
                             <TextBlock Text="Đọc giọng nói (TTS)" />

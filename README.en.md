@@ -2,17 +2,17 @@
 
 🌐 **Language / Ngôn ngữ**: [Tiếng Việt](README.md) | **English**
 
-**LumaTranslate** is a native Windows 11 screen-region subtitle translator and local Vietnamese reader inspired by LunaTranslator, built with a **WinUI 3 (C#)** Vietnamese Fluent interface, a **Rust + Tokio** real-time core backend, **CUDA-first PaddleOCR PP-OCRv5 Mobile**, **Cloud Translation to Vietnamese (`vi`)**, and **local VieNeu-TTS v3 Turbo (`48 kHz`)** speech synthesis.
+**LumaTranslate** is a native Windows 11 screen-region subtitle translator and Vietnamese reader inspired by LunaTranslator, built with a **WinUI 3 (C#)** Vietnamese Fluent interface, a **Rust + Tokio** real-time core backend, **CUDA-first PaddleOCR PP-OCRv5 Mobile**, **Cloud Translation to Vietnamese (`vi`)** (defaulting to keyless **Microsoft Edge Translate** with automatic **MyMemory** fallback), and **Microsoft Edge TTS online** (default, 0 MB VRAM) alongside optional local **VieNeu-TTS v3 Turbo (`48 kHz`)** speech synthesis.
 
 ## Key Features
 
 - **Multi-Region & Multi-Monitor Screen Capture**: Drag-to-select one or multiple subtitle regions across DPI-scaled displays, powered by `Windows.Graphics.Capture` + `Direct3D 11` GPU subresource cropping (`CopySubresourceRegion`).
 - **CUDA-First Local OCR**: Persistent **PaddleOCR PP-OCRv5 Mobile** worker (`paddlepaddle-gpu 3.3.1 cu126`) supporting Japanese, English, Simplified & Traditional Chinese, Korean, and Latin scripts (`~36–77 ms` on RTX 3060 Laptop GPU) with automatic CPU & OOM fallback.
 - **Subtitle Stabilization & Noise Filtering**: Lightweight `FrameDiffDetector` skips static frames; `OcrStabilizer` waits for typewriter dialogue to finish appearing and filters minor OCR character jitter.
-- **Vietnamese-Only Cloud Translation**: Supports **MyMemory** (default, no API key required), **Microsoft Azure Translator** (official REST v3.0, F0 free tier compatible), and **Google Cloud Translation** (official REST v2) with explicit user privacy consent, connection testing, in-flight request deduplication, and stale out-of-order protection.
+- **Vietnamese-Only Cloud Translation**: Supports **Microsoft Edge Translate** (default, fast, no API key required), **MyMemory** (default automatic fallback, no API key required), **Microsoft Azure Translator** (official REST v3.0, F0 free tier compatible), and **Google Cloud Translation** (official REST v2) with explicit user privacy consent, connection testing, in-flight request deduplication, and stale out-of-order protection.
 - **Two-Tier Cache & Conversation History**: Bounded in-memory LRU cache backed by **SQLite WAL** (`%LOCALAPPDATA%\LumaTranslate\data\luma_translate.db`) plus searchable Vietnamese conversation history.
 - **Topmost Subtitle Overlay**: Borderless, translucent, click-through overlay excluded from Windows Graphics Capture via `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` plus secondary feedback filtering.
-- **Automatic Local Vietnamese TTS**: Streams `48 kHz` audio from **VieNeu-TTS v3 Turbo** (`~186 ms` first-chunk latency on RTX 3060 CUDA, automatic ONNX CPU fallback when VRAM is constrained) directly into Windows WASAPI with `latest-subtitle-wins` interruption.
+- **Automatic Vietnamese TTS**: Defaults to pure-Rust **Microsoft Edge TTS online** (`vi-VN-HoaiMyNeural` / `vi-VN-NamMinhNeural`, instant startup, 0 MB VRAM) with optional local **VieNeu-TTS v3 Turbo** (`48 kHz`, `~186 ms` first-chunk latency on RTX 3060 CUDA or ONNX CPU fallback), streaming directly into Windows WASAPI with `latest-subtitle-wins` interruption.
 
 ## System Requirements
 

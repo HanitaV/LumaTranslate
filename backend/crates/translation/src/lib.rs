@@ -1,5 +1,6 @@
 //! Cloud translation providers targeting Vietnamese (`vi`) exclusively:
-//! MyMemory, Azure Translator (official REST v3.0), and Google Cloud Translation (official REST v2),
+//! Microsoft Edge Translate (keyless), MyMemory, Azure Translator (official REST v3.0),
+//! and Google Cloud Translation (official REST v2),
 //! plus privacy consent enforcement, in-flight deduplication, cache integration, and stale protection.
 
 use async_trait::async_trait;
@@ -17,6 +18,9 @@ use tokio::sync::broadcast;
 pub const DESTINATION_LANGUAGE_VI: &str = "vi";
 const DEFAULT_HTTP_TIMEOUT: Duration = Duration::from_secs(8);
 const MYMEMORY_MAX_QUERY_CHARS: usize = 480;
+const EDGE_TRANSLATE_MAX_ITEM_CHARS: usize = 2500;
+const EDGE_TRANSLATE_USER_AGENT: &str =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0";
 
 #[derive(Debug, Error, Clone)]
 pub enum TranslationError {
@@ -110,6 +114,147 @@ pub trait TranslationProvider: Send + Sync {
         source_text: &str,
         source_language: Option<&str>,
     ) -> Result<String, TranslationError>;
+}
+
+/// Provider 0 — Keyless Microsoft Edge Translate (`https://edge.microsoft.com/translate/translatetext`)
+pub struct EdgeTranslateProvider {
+    client: Client,
+    endpoint: String,
+}
+
+impl EdgeTranslateProvider {
+    pub fn new(client: Client) -> Self {
+        Self::with_endpoint(
+            client,
+            "https://edge.microsoft.com/translate/translatetext".to_string(),
+        )
+    }
+
+    pub fn with_endpoint(client: Client, endpoint: String) -> Self {
+        Self { client, endpoint }
+    }
+
+    fn normalize_source_code(source_language: Option<&str>) -> &'static str {
+        match source_language
+            .map(str::trim)
+            .unwrap_or("auto")
+            .to_lowercase()
+            .as_str()
+        {
+            "en" | "eng" | "english" => "en",
+            "ja" | "jp" | "japan" | "japanese" => "ja",
+            "zh" | "zh-cn" | "zh-hans" | "ch" | "chinese" => "zh-Hans",
+            "zh-tw" | "zh-hant" | "chinese_cht" => "zh-Hant",
+            "ko" | "kor" | "korean" => "ko",
+            "fr" => "fr",
+            "de" => "de",
+            "es" => "es",
+            "it" => "it",
+            "pt" => "pt",
+            "ru" => "ru",
+            _ => "",
+        }
+    }
+
+    fn chunk_text(text: &str) -> Vec<String> {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return Vec::new();
+        }
+        if trimmed.chars().count() <= EDGE_TRANSLATE_MAX_ITEM_CHARS {
+            return vec![trimmed.to_string()];
+        }
+        let mut chunks = Vec::new();
+        let mut current = String::new();
+        for ch in trimmed.chars() {
+            if current.chars().count() + 1 > EDGE_TRANSLATE_MAX_ITEM_CHARS {
+                let part = current.trim();
+                if !part.is_empty() {
+                    chunks.push(part.to_string());
+                }
+                current.clear();
+            }
+            current.push(ch);
+            if matches!(ch, '.' | '!' | '?' | '。' | '！' | '？' | '\n')
+                && current.chars().count() >= 500
+            {
+                let part = current.trim();
+                if !part.is_empty() {
+                    chunks.push(part.to_string());
+                }
+                current.clear();
+            }
+        }
+        let tail = current.trim();
+        if !tail.is_empty() {
+            chunks.push(tail.to_string());
+        }
+        chunks
+    }
+}
+
+#[async_trait]
+impl TranslationProvider for EdgeTranslateProvider {
+    async fn translate(
+        &self,
+        source_text: &str,
+        source_language: Option<&str>,
+    ) -> Result<String, TranslationError> {
+        let trimmed = source_text.trim();
+        if trimmed.is_empty() {
+            return Err(TranslationError::EmptyInput);
+        }
+
+        let from_code = Self::normalize_source_code(source_language);
+        let chunks = Self::chunk_text(trimmed);
+
+        let resp = self
+            .client
+            .post(&self.endpoint)
+            .query(&[("from", from_code), ("to", DESTINATION_LANGUAGE_VI)])
+            .header("Origin", "https://www.bing.com")
+            .header("User-Agent", EDGE_TRANSLATE_USER_AGENT)
+            .json(&chunks)
+            .send()
+            .await
+            .map_err(|e| map_reqwest_err("Microsoft Edge Translate", e))?;
+
+        let status = resp.status();
+        if status.as_u16() == 429 || status.as_u16() == 403 {
+            let body = resp.text().await.unwrap_or_default();
+            return Err(TranslationError::QuotaExceeded(
+                "Microsoft Edge Translate".into(),
+                body,
+            ));
+        }
+        if !status.is_success() {
+            let body = resp.text().await.unwrap_or_default();
+            return Err(TranslationError::InvalidResponse(
+                "Microsoft Edge Translate".into(),
+                format!("HTTP {status}: {body}"),
+            ));
+        }
+
+        let items: Vec<AzureTranslateItem> = resp.json().await.map_err(|e| {
+            TranslationError::InvalidResponse("Microsoft Edge Translate".into(), e.to_string())
+        })?;
+
+        let translated: Vec<String> = items
+            .into_iter()
+            .filter_map(|it| it.translations.into_iter().next())
+            .map(|t| t.text.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+
+        if translated.is_empty() {
+            return Err(TranslationError::InvalidResponse(
+                "Microsoft Edge Translate".into(),
+                "Missing translation text".into(),
+            ));
+        }
+
+        Ok(translated.join(" "))
+    }
 }
 
 /// Provider A — MyMemory REST API (`https://api.mymemory.translated.net/get`)
@@ -718,6 +863,10 @@ impl CloudTranslationManager {
         }
 
         match kind {
+            TranslationProviderKind::Edge => Ok((
+                Arc::new(EdgeTranslateProvider::new(self.http_client.clone())),
+                "edge:v1".to_string(),
+            )),
             TranslationProviderKind::MyMemory => {
                 let tag = format!(
                     "mymemory:v1:{}",
@@ -772,6 +921,7 @@ impl CloudTranslationManager {
 
     fn is_provider_configured(kind: TranslationProviderKind, creds: &ProviderCredentials) -> bool {
         match kind {
+            TranslationProviderKind::Edge => true,
             TranslationProviderKind::MyMemory => true,
             TranslationProviderKind::Azure => creds
                 .azure_api_key
@@ -976,7 +1126,11 @@ mod tests {
         );
 
         let token = CancellationToken::new();
-        let mut settings = AppSettings::default();
+        let mut settings = AppSettings {
+            active_provider: TranslationProviderKind::MyMemory,
+            fallback_providers: Vec::new(),
+            ..Default::default()
+        };
         assert!(matches!(
             mgr.translate_with_cache("Hello", Some("en"), &settings, &token)
                 .await,
@@ -1070,5 +1224,89 @@ mod tests {
             .translate_with_cache("Line 2", Some("en"), &settings, &cancel_tok)
             .await;
         assert!(matches!(cancelled, Err(TranslationError::Cancelled)));
+    }
+
+    #[tokio::test]
+    async fn edge_provider_parses_json_array_and_falls_back_to_mymemory_on_429() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 4096];
+            let n = sock.read(&mut buf).await.unwrap();
+            let req_text = String::from_utf8_lossy(&buf[..n]);
+            assert!(req_text.contains("from=en&to=vi"));
+            assert!(req_text.contains("[\"Hello world\"]"));
+
+            let body = r#"[{"translations":[{"text":"Xin chào thế giới","to":"vi"}]}]"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            sock.write_all(resp.as_bytes()).await.unwrap();
+        });
+
+        let client = Client::new();
+        let edge = EdgeTranslateProvider::with_endpoint(client, format!("http://{addr}/translate"));
+        let out = edge.translate("Hello world", Some("en")).await.unwrap();
+        assert_eq!(out, "Xin chào thế giới");
+        server.await.unwrap();
+
+        // Verify Edge -> MyMemory automatic fallback when Edge hits QuotaExceeded
+        let store = temp_store("edge_fallback");
+        let mgr = CloudTranslationManager::new(store);
+        let edge_calls = Arc::new(AtomicUsize::new(0));
+        let mymemory_calls = Arc::new(AtomicUsize::new(0));
+
+        mgr.register_custom_provider(
+            TranslationProviderKind::Edge,
+            Arc::new(CountingMockProvider {
+                calls: Arc::clone(&edge_calls),
+                delay_ms: 0,
+                fail_quota: true,
+            }),
+        );
+        mgr.register_custom_provider(
+            TranslationProviderKind::MyMemory,
+            Arc::new(CountingMockProvider {
+                calls: Arc::clone(&mymemory_calls),
+                delay_ms: 0,
+                fail_quota: false,
+            }),
+        );
+
+        let settings = AppSettings {
+            cloud_consent_granted: true,
+            ..Default::default()
+        };
+        assert_eq!(settings.active_provider, TranslationProviderKind::Edge);
+        assert_eq!(settings.fallback_providers, vec![TranslationProviderKind::MyMemory]);
+
+        let token = CancellationToken::new();
+        let res = mgr
+            .translate_with_cache("Test fallback", Some("en"), &settings, &token)
+            .await
+            .unwrap();
+        assert_eq!(res.provider_used, "MyMemory");
+        assert_eq!(res.vietnamese_text, "VI: Test fallback");
+        assert_eq!(edge_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(mymemory_calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    #[ignore = "Requires live network access to edge.microsoft.com"]
+    async fn live_edge_translate_translates_english_to_vietnamese() {
+        let provider = EdgeTranslateProvider::new(Client::new());
+        let vi = provider
+            .translate("Hello! Nice to meet you.", Some("en"))
+            .await
+            .expect("Live Edge Translate should succeed");
+        assert!(!vi.trim().is_empty());
+        println!("Edge Translate live output: {vi}");
     }
 }

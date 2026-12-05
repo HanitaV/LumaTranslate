@@ -3,7 +3,8 @@
 //! when a newer subtitle supersedes the active utterance.
 
 use parking_lot::Mutex;
-use rodio::{buffer::SamplesBuffer, OutputStream, OutputStreamHandle, Sink};
+use rodio::{buffer::SamplesBuffer, Decoder, OutputStream, OutputStreamHandle, Sink, Source};
+use std::io::Cursor;
 use std::sync::mpsc;
 use std::thread;
 use thiserror::Error;
@@ -12,6 +13,27 @@ use thiserror::Error;
 pub enum AudioError {
     #[error("Audio playback thread is unavailable")]
     PlaybackUnavailable,
+    #[error("Audio decode error: {0}")]
+    DecodeFailed(String),
+}
+
+/// Decode an in-memory MP3 buffer into `(sample_rate, channels, f32_samples)` using pure-Rust `rodio`/`symphonia`.
+pub fn decode_mp3_to_f32(mp3_bytes: Vec<u8>) -> Result<(u32, u16, Vec<f32>), AudioError> {
+    if mp3_bytes.is_empty() {
+        return Err(AudioError::DecodeFailed("Empty MP3 payload".into()));
+    }
+    let decoder = Decoder::new_mp3(Cursor::new(mp3_bytes))
+        .map_err(|e| AudioError::DecodeFailed(e.to_string()))?;
+    let sample_rate = decoder.sample_rate();
+    let channels = decoder.channels();
+    let samples: Vec<f32> = decoder
+        .convert_samples::<f32>()
+        .map(|s| if s.is_finite() { s.clamp(-1.0, 1.0) } else { 0.0 })
+        .collect();
+    if samples.is_empty() {
+        return Err(AudioError::DecodeFailed("Decoded 0 PCM samples".into()));
+    }
+    Ok((sample_rate, channels, samples))
 }
 
 enum AudioCmd {
@@ -167,6 +189,19 @@ impl AudioPlayer {
             } else {
                 0.0
             });
+        }
+        self.append_f32_samples(utterance_id, sample_rate, channels, samples)
+    }
+
+    pub fn append_f32_samples(
+        &self,
+        utterance_id: u64,
+        sample_rate: u32,
+        channels: u16,
+        samples: Vec<f32>,
+    ) -> Result<(), AudioError> {
+        if *self.active_utterance.lock() != utterance_id || samples.is_empty() {
+            return Ok(());
         }
         self.tx
             .send(AudioCmd::AppendSamples {

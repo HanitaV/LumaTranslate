@@ -140,11 +140,36 @@
                     Header="Khóa API Google Cloud Translation v2 (Tùy chọn)"
                     PlaceholderText="Nhập khóa Google Cloud Translation v2" />
 
-                <StackPanel Orientation="Horizontal" Spacing="16">
-                    <CheckBox x:Name="FallbackMyMemoryCheck" Content="Cho phép dự phòng sang MyMemory" />
-                    <CheckBox x:Name="FallbackAzureCheck" Content="Cho phép dự phòng sang Azure (khi đã nhập khóa)" />
-                    <CheckBox x:Name="FallbackGoogleCheck" Content="Cho phép dự phòng sang Google (khi đã nhập khóa)" />
-                </StackPanel>
+                <Grid ColumnSpacing="16" RowSpacing="4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <CheckBox
+                        x:Name="FallbackEdgeCheck"
+                        Grid.Row="0"
+                        Grid.Column="0"
+                        Content="Cho phép dự phòng sang Edge Translate" />
+                    <CheckBox
+                        x:Name="FallbackMyMemoryCheck"
+                        Grid.Row="0"
+                        Grid.Column="1"
+                        Content="Cho phép dự phòng sang MyMemory" />
+                    <CheckBox
+                        x:Name="FallbackAzureCheck"
+                        Grid.Row="1"
+                        Grid.Column="0"
+                        Content="Cho phép dự phòng sang Azure (khi đã nhập khóa)" />
+                    <CheckBox
+                        x:Name="FallbackGoogleCheck"
+                        Grid.Row="1"
+                        Grid.Column="1"
+                        Content="Cho phép dự phòng sang Google (khi đã nhập khóa)" />
+                </Grid>
 
                 <StackPanel Orientation="Horizontal" Spacing="12">
                     <Button
@@ -168,7 +193,7 @@
                 BorderThickness="1"
                 CornerRadius="8"
                 Spacing="12">
-                <TextBlock Style="{ThemeResource SubtitleTextBlockStyle}" Text="Đọc giọng nói tiếng Việt cục bộ (VieNeu-TTS v3 Turbo)" />
+                <TextBlock Style="{ThemeResource SubtitleTextBlockStyle}" Text="Đọc giọng nói tiếng Việt (Edge TTS Trực tuyến &amp; VieNeu-TTS Cục bộ)" />
                 <TextBlock
                     FontSize="13"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
@@ -200,7 +225,7 @@
                         Grid.Column="1"
                         HorizontalAlignment="Stretch"
                         AutomationProperties.AutomationId="TtsModeComboBox"
-                        Header="Thiết bị thực thi TTS" />
+                        Header="Chế độ &amp; giọng đọc TTS" />
                 </Grid>
 
                 <StackPanel Orientation="Horizontal" Spacing="12">

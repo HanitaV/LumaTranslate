@@ -74,14 +74,12 @@ public static class EnvironmentBootstrapService
         {
             missing.Add("Chưa cài đặt môi trường Python 3.12 cho PaddleOCR PP-OCRv5");
         }
-        if (string.IsNullOrWhiteSpace(ttsPy))
-        {
-            missing.Add("Chưa cài đặt môi trường Python 3.12 cho VieNeu-TTS v3 Turbo");
-        }
 
         bool isReady = missing.Count == 0;
         string summaryVi = isReady
-            ? "Môi trường thực thi đã sẵn sàng."
+            ? (string.IsNullOrWhiteSpace(ttsPy)
+                ? "Môi trường sẵn sàng (Giọng đọc mặc định: Edge TTS Trực tuyến • Chưa cài VieNeu-TTS cục bộ tùy chọn)."
+                : "Môi trường thực thi đã sẵn sàng.")
             : string.Join(" • ", missing);
 
         return new ResolvedEnvironmentPaths(

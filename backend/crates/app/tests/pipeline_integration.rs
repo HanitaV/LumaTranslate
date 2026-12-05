@@ -302,6 +302,7 @@ async fn multilingual_regions_typewriter_cache_reuse_and_stop_playback_work() {
     let ocr = Arc::new(ScriptedOcrBackend::new());
     let cloud = Arc::new(ControlledCloudProvider::new());
     let translator = Arc::new(CloudTranslationManager::new(Arc::clone(&store)));
+    translator.register_custom_provider(TranslationProviderKind::Edge, cloud.clone());
     translator.register_custom_provider(TranslationProviderKind::MyMemory, cloud.clone());
     let tts = Arc::new(RecordingTtsMock::new());
 
@@ -451,6 +452,7 @@ async fn prevents_stale_out_of_order_translations_and_handles_errors_and_worker_
     ocr.map_seed(5, "Timeout trigger", "en");
 
     let translator = Arc::new(CloudTranslationManager::new(Arc::clone(&store)));
+    translator.register_custom_provider(TranslationProviderKind::Edge, cloud.clone());
     translator.register_custom_provider(TranslationProviderKind::MyMemory, cloud);
     let tts = Arc::new(RecordingTtsMock::new());
 
@@ -578,6 +580,7 @@ async fn resumes_translation_cleanly_after_stop_and_start_and_region_edit() {
     let ocr = Arc::new(ScriptedOcrBackend::new());
     let cloud = Arc::new(ControlledCloudProvider::new());
     let translator = Arc::new(CloudTranslationManager::new(Arc::clone(&store)));
+    translator.register_custom_provider(TranslationProviderKind::Edge, cloud.clone());
     translator.register_custom_provider(TranslationProviderKind::MyMemory, cloud);
     let tts = Arc::new(RecordingTtsMock::new());
 

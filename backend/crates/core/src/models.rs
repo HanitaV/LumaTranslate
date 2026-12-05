@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TranslationProviderKind {
+    Edge,
     MyMemory,
     Azure,
     Google,
@@ -11,13 +12,14 @@ pub enum TranslationProviderKind {
 
 impl Default for TranslationProviderKind {
     fn default() -> Self {
-        Self::MyMemory
+        Self::Edge
     }
 }
 
 impl TranslationProviderKind {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::Edge => "edge",
             Self::MyMemory => "mymemory",
             Self::Azure => "azure",
             Self::Google => "google",
@@ -26,6 +28,7 @@ impl TranslationProviderKind {
 
     pub fn display_name(self) -> &'static str {
         match self {
+            Self::Edge => "Microsoft Edge Translate",
             Self::MyMemory => "MyMemory",
             Self::Azure => "Azure Translator",
             Self::Google => "Google Cloud Translation",
@@ -34,25 +37,53 @@ impl TranslationProviderKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
 pub enum TtsExecutionMode {
+    #[serde(rename = "edge_hoaimy")]
+    EdgeHoaiMy,
+    #[serde(rename = "edge_namminh")]
+    EdgeNamMinh,
+    #[serde(rename = "auto")]
     Auto,
+    #[serde(rename = "cuda")]
     Cuda,
+    #[serde(rename = "cpu")]
     Cpu,
 }
 
 impl Default for TtsExecutionMode {
     fn default() -> Self {
-        Self::Auto
+        Self::EdgeHoaiMy
     }
 }
 
 impl TtsExecutionMode {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::EdgeHoaiMy => "edge_hoaimy",
+            Self::EdgeNamMinh => "edge_namminh",
             Self::Auto => "auto",
             Self::Cuda => "cuda",
             Self::Cpu => "cpu",
+        }
+    }
+
+    pub fn is_edge_online(self) -> bool {
+        matches!(self, Self::EdgeHoaiMy | Self::EdgeNamMinh)
+    }
+
+    pub fn edge_voice_name(self) -> Option<&'static str> {
+        match self {
+            Self::EdgeHoaiMy => Some("vi-VN-HoaiMyNeural"),
+            Self::EdgeNamMinh => Some("vi-VN-NamMinhNeural"),
+            _ => None,
+        }
+    }
+
+    pub fn edge_device_label(self) -> Option<&'static str> {
+        match self {
+            Self::EdgeHoaiMy => Some("edge-hoaimy"),
+            Self::EdgeNamMinh => Some("edge-namminh"),
+            _ => None,
         }
     }
 }
@@ -84,6 +115,7 @@ pub struct MonitorInfo {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct OverlaySettings {
     pub font_size: f64,
     pub opacity: f64,
@@ -109,6 +141,7 @@ impl Default for OverlaySettings {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ProviderCredentials {
     pub mymemory_email: Option<String>,
     pub azure_api_key: Option<String>,
@@ -130,6 +163,7 @@ impl Default for ProviderCredentials {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AppSettings {
     pub monitoring_interval_ms: u64,
     pub active_provider: TranslationProviderKind,
@@ -146,13 +180,13 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             monitoring_interval_ms: 200, // 5 checks/sec default (within 4-6 Hz target)
-            active_provider: TranslationProviderKind::MyMemory,
-            fallback_providers: Vec::new(),
+            active_provider: TranslationProviderKind::Edge,
+            fallback_providers: vec![TranslationProviderKind::MyMemory],
             credentials: ProviderCredentials::default(),
             cloud_consent_granted: false,
             tts_enabled: true,
             tts_volume: 1.0,
-            tts_execution_mode: TtsExecutionMode::Auto,
+            tts_execution_mode: TtsExecutionMode::EdgeHoaiMy,
             overlay: OverlaySettings::default(),
         }
     }
