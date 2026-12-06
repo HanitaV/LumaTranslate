@@ -98,6 +98,13 @@
                             <TextBlock Text="Đọc giọng nói (TTS)" />
                         </StackPanel>
                     </ToggleButton>
+
+                    <Button
+                        x:Name="QuickTtsOverlapBtn"
+                        AutomationProperties.AutomationId="QuickTtsOverlapButton"
+                        Click="QuickTtsOverlapBtn_Click"
+                        Content="{x:Bind ViewModel.TtsOverlapQuickButtonText, Mode=OneWay}"
+                        ToolTipService.ToolTip="Đổi cách xử lý khi có bản dịch mới lúc câu cũ chưa đọc xong: Ngắt đọc ngay câu mới (Skip) hoặc Đợi đọc xong câu hiện tại" />
                 </StackPanel>
             </Grid>
 

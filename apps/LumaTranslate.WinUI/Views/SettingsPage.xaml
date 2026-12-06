@@ -34,6 +34,90 @@
                     Style="{ThemeResource AccentButtonStyle}" />
             </Grid>
 
+            <!-- Software Update (Check Update) Card -->
+            <StackPanel
+                Padding="18"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="8"
+                Spacing="10">
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Spacing="2">
+                        <TextBlock
+                            Style="{ThemeResource SubtitleTextBlockStyle}"
+                            Text="Cập nhật phần mềm (Check Update)" />
+                        <TextBlock
+                            x:Name="UpdateStatusSummaryText"
+                            AutomationProperties.AutomationId="SettingsUpdateStatusText"
+                            FontSize="13"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Text="{x:Bind ViewModel.LastUpdateCheckStatusText, Mode=OneWay}"
+                            TextWrapping="Wrap" />
+                    </StackPanel>
+                    <Border
+                        Grid.Column="1"
+                        Padding="10,4"
+                        VerticalAlignment="Top"
+                        Background="{ThemeResource LayerFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="12">
+                        <TextBlock
+                            FontSize="12"
+                            FontWeight="SemiBold"
+                            Text="{x:Bind ViewModel.AppVersionText, Mode=OneWay}" />
+                    </Border>
+                </Grid>
+
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <CheckBox
+                        x:Name="AutoCheckUpdatesCheckBox"
+                        Grid.Column="0"
+                        AutomationProperties.AutomationId="AutoCheckUpdatesCheckBox"
+                        Click="UpdatePreferencesCheckBox_Click"
+                        Content="Tự động kiểm tra bản mới khi mở ứng dụng"
+                        IsChecked="True" />
+                    <CheckBox
+                        x:Name="IncludePrereleaseUpdatesCheckBox"
+                        Grid.Column="1"
+                        AutomationProperties.AutomationId="IncludePrereleaseUpdatesCheckBox"
+                        Click="UpdatePreferencesCheckBox_Click"
+                        Content="Nhận cả bản thử nghiệm sớm (Pre-release / Alpha)"
+                        IsChecked="True" />
+                </Grid>
+
+                <StackPanel Orientation="Horizontal" Spacing="10">
+                    <Button
+                        x:Name="SettingsCheckUpdateBtn"
+                        AutomationProperties.AutomationId="SettingsCheckUpdateButton"
+                        Click="SettingsCheckUpdateBtn_Click"
+                        Content="🔄 Kiểm tra cập nhật ngay"
+                        Style="{ThemeResource AccentButtonStyle}" />
+
+                    <Button
+                        x:Name="SettingsInstallUpdateBtn"
+                        AutomationProperties.AutomationId="SettingsInstallUpdateButton"
+                        Click="SettingsInstallUpdateBtn_Click"
+                        Content="⚡ Xem &amp; Cài đặt bản mới..."
+                        Visibility="{x:Bind ViewModel.AvailableUpdateButtonVisibility, Mode=OneWay}" />
+
+                    <Button
+                        x:Name="SettingsOpenReleasesBtn"
+                        AutomationProperties.AutomationId="SettingsOpenReleasesButton"
+                        Click="SettingsOpenReleasesBtn_Click"
+                        Content="🌐 Trang GitHub Releases" />
+                </StackPanel>
+            </StackPanel>
+
             <!-- OCR Settings -->
             <StackPanel
                 Padding="18"
@@ -248,6 +332,12 @@
                         AutomationProperties.AutomationId="TtsModeComboBox"
                         Header="Chế độ &amp; giọng đọc TTS" />
                 </Grid>
+
+                <ComboBox
+                    x:Name="TtsOverlapCombo"
+                    HorizontalAlignment="Stretch"
+                    AutomationProperties.AutomationId="TtsOverlapPolicyComboBox"
+                    Header="Khi có bản dịch mới lúc chưa đọc xong câu trước" />
 
                 <StackPanel Orientation="Horizontal" Spacing="10">
                     <Button

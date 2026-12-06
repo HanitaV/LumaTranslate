@@ -21,11 +21,13 @@ public sealed partial class SetupWizardPage : Page
 
         SetupProviderCombo.ItemsSource = MainViewModel.SupportedProviders;
         SetupTtsModeCombo.ItemsSource = MainViewModel.SupportedTtsModes;
+        SetupTtsOverlapCombo.ItemsSource = MainViewModel.SupportedTtsOverlapPolicies;
         SetupOverlayThemeCombo.ItemsSource = MainViewModel.SupportedOverlayThemes;
         SetupAudioDeviceCombo.ItemsSource = ViewModel.AudioDevices;
 
         SetupProviderCombo.SelectedIndex = 0;
         SetupTtsModeCombo.SelectedIndex = 0;
+        SetupTtsOverlapCombo.SelectedIndex = 0;
         SetupOverlayThemeCombo.SelectedIndex = 0;
         SetupAudioDeviceCombo.SelectedIndex = 0;
     }
@@ -89,6 +91,10 @@ public sealed partial class SetupWizardPage : Page
         SetupTtsModeCombo.SelectedItem = MainViewModel.SupportedTtsModes
             .FirstOrDefault(m => m.Id == s.TtsExecutionMode)
             ?? MainViewModel.SupportedTtsModes[0];
+
+        SetupTtsOverlapCombo.SelectedItem = MainViewModel.SupportedTtsOverlapPolicies
+            .FirstOrDefault(o => string.Equals(o.Id, s.TtsOverlapPolicy, StringComparison.OrdinalIgnoreCase))
+            ?? MainViewModel.SupportedTtsOverlapPolicies[0];
 
         SetupOverlayThemeCombo.SelectedItem = MainViewModel.SupportedOverlayThemes
             .FirstOrDefault(t => string.Equals(t.Id, s.Overlay.Theme, StringComparison.OrdinalIgnoreCase))
@@ -226,6 +232,9 @@ public sealed partial class SetupWizardPage : Page
             : "edge";
 
         string ttsMode = ResolveChosenTtsMode();
+        string ttsOverlap = CustomModeRadio.IsChecked == true
+            ? ((SetupTtsOverlapCombo.SelectedItem as TtsOverlapOption)?.Id ?? cur.TtsOverlapPolicy)
+            : cur.TtsOverlapPolicy;
         string overlayTheme = CustomModeRadio.IsChecked == true
             ? ((SetupOverlayThemeCombo.SelectedItem as OverlayThemeOption)?.Id ?? cur.Overlay.Theme)
             : cur.Overlay.Theme;
@@ -244,6 +253,7 @@ public sealed partial class SetupWizardPage : Page
             TtsEnabled = cur.TtsEnabled,
             TtsVolume = vol,
             TtsExecutionMode = ttsMode,
+            TtsOverlapPolicy = ttsOverlap,
             AudioOutputDevice = string.IsNullOrWhiteSpace(selectedDevice) ? null : selectedDevice,
             Overlay = overlay,
         };
@@ -343,6 +353,7 @@ public sealed partial class SetupWizardPage : Page
         ForceReinstallCheckBox.IsEnabled = enabled;
         SetupProviderCombo.IsEnabled = enabled;
         SetupTtsModeCombo.IsEnabled = enabled;
+        SetupTtsOverlapCombo.IsEnabled = enabled;
         SetupOverlayThemeCombo.IsEnabled = enabled;
         CancelSetupBtn.IsEnabled = !enabled;
     }

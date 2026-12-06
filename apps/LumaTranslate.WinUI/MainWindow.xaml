@@ -60,6 +60,16 @@
                 </NavigationViewItem>
             </NavigationView.MenuItems>
 
+            <NavigationView.PaneFooter>
+                <Button
+                    x:Name="TopBarUpdateBtn"
+                    Margin="0,0,12,0"
+                    AutomationProperties.AutomationId="TopBarCheckUpdateButton"
+                    Click="TopBarUpdateBtn_Click"
+                    Content="{x:Bind ViewModel.TopBarUpdateButtonText, Mode=OneWay}"
+                    ToolTipService.ToolTip="Kiểm tra phiên bản mới của LumaTranslate trên GitHub Releases và tự động tải/nâng cấp" />
+            </NavigationView.PaneFooter>
+
             <Frame x:Name="ContentFrame" />
         </NavigationView>
 

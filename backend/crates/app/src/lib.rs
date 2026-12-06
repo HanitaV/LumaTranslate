@@ -7,6 +7,7 @@ use luma_capture::{CaptureError, ScreenCapturer};
 use luma_core::{
     AppSettings, AppStateSnapshot, CaptureRegion, IpcRequest, IpcServerMessage, MonitorInfo,
     OcrStabilizer, StabilizerConfig, StageLatenciesMs, SubtitleEvent, TranslationTestResult,
+    TtsOverlapPolicy,
 };
 use luma_ipc::IpcCommandHandler;
 use luma_ocr_client::OcrBackend;
@@ -15,14 +16,23 @@ use luma_storage::LumaStore;
 use luma_translation::{CloudTranslationManager, TranslationError};
 use luma_tts_client::{SpeechSynthesizer, SpeechTimingReport};
 use parking_lot::{Mutex, RwLock};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{broadcast, mpsc, Semaphore};
+use tokio::sync::{broadcast, mpsc, Notify, Semaphore};
 use tokio_util::sync::CancellationToken;
 
 const MAX_CONCURRENT_TRANSLATIONS: usize = 4;
+const MAX_TTS_WAIT_QUEUE: usize = 4;
+
+#[derive(Debug, Clone)]
+struct QueuedTtsItem {
+    region_id: String,
+    sequence: u64,
+    vietnamese_text: String,
+    latencies: StageLatenciesMs,
+}
 
 #[derive(Debug, Clone, Default)]
 struct OverlayWindowInfo {
@@ -57,6 +67,8 @@ pub struct PipelineCoordinator {
     ocr_inflight_regions: Mutex<HashSet<String>>,
     translation_semaphore: Arc<Semaphore>,
     utterance_to_subtitle: Mutex<HashMap<u64, (String, u64, StageLatenciesMs)>>,
+    tts_wait_queue: Mutex<VecDeque<QueuedTtsItem>>,
+    tts_wait_notify: Arc<Notify>,
 }
 
 impl PipelineCoordinator {
@@ -106,7 +118,50 @@ impl PipelineCoordinator {
             ocr_inflight_regions: Mutex::new(HashSet::new()),
             translation_semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_TRANSLATIONS)),
             utterance_to_subtitle: Mutex::new(HashMap::new()),
+            tts_wait_queue: Mutex::new(VecDeque::new()),
+            tts_wait_notify: Arc::new(Notify::new()),
         });
+
+        // Background consumer for `TtsOverlapPolicy::WaitFinish` sequential playback
+        {
+            let weak_coord = Arc::downgrade(&coord);
+            let notify = Arc::clone(&coord.tts_wait_notify);
+            let shutdown_tok = coord.root_shutdown.clone();
+            tokio::spawn(async move {
+                loop {
+                    tokio::select! {
+                        _ = shutdown_tok.cancelled() => break,
+                        _ = notify.notified() => {}
+                    }
+                    loop {
+                        if shutdown_tok.is_cancelled() {
+                            break;
+                        }
+                        let Some(c) = weak_coord.upgrade() else {
+                            return;
+                        };
+                        if c.tts.is_busy() {
+                            drop(c);
+                            tokio::select! {
+                                _ = shutdown_tok.cancelled() => return,
+                                _ = tokio::time::sleep(Duration::from_millis(25)) => continue,
+                            }
+                        }
+                        let next_item = c.tts_wait_queue.lock().pop_front();
+                        let Some(item) = next_item else {
+                            break;
+                        };
+                        c.dispatch_tts_immediately(
+                            &item.region_id,
+                            item.sequence,
+                            &item.vietnamese_text,
+                            item.latencies,
+                        )
+                        .await;
+                    }
+                }
+            });
+        }
 
         if let Some(mut rx) = timing_rx.take() {
             let weak_coord = Arc::downgrade(&coord);
@@ -236,6 +291,7 @@ impl PipelineCoordinator {
         }
         self.capturer.release_unused_monitors(&[]);
         self.reset_pipeline_tracking();
+        self.tts_wait_queue.lock().clear();
         self.tts.stop_all().await;
         self.broadcast_snapshot();
     }
@@ -545,27 +601,79 @@ impl PipelineCoordinator {
         });
 
         if settings_snapshot.tts_enabled {
-            {
-                let mut map = self.utterance_to_subtitle.lock();
-                if map.len() > 64 {
-                    map.clear();
+            match settings_snapshot.tts_overlap_policy {
+                TtsOverlapPolicy::SkipToLatest => {
+                    self.tts_wait_queue.lock().clear();
+                    self.dispatch_tts_immediately(
+                        &event.region_id,
+                        event.sequence,
+                        &event.vietnamese_text,
+                        latencies,
+                    )
+                    .await;
+                }
+                TtsOverlapPolicy::WaitFinish => {
+                    let queued = {
+                        let mut q = self.tts_wait_queue.lock();
+                        if !self.tts.is_busy() && q.is_empty() {
+                            false
+                        } else {
+                            if q.len() >= MAX_TTS_WAIT_QUEUE {
+                                q.pop_front();
+                            }
+                            q.push_back(QueuedTtsItem {
+                                region_id: event.region_id.clone(),
+                                sequence: event.sequence,
+                                vietnamese_text: event.vietnamese_text.clone(),
+                                latencies: latencies.clone(),
+                            });
+                            true
+                        }
+                    };
+                    if queued {
+                        self.tts_wait_notify.notify_one();
+                    } else {
+                        self.dispatch_tts_immediately(
+                            &event.region_id,
+                            event.sequence,
+                            &event.vietnamese_text,
+                            latencies,
+                        )
+                        .await;
+                    }
                 }
             }
+        }
+    }
 
-            match self.tts.speak_latest(&event.vietnamese_text).await {
-                Ok(utt_id) if utt_id > 0 => {
-                    self.utterance_to_subtitle
-                        .lock()
-                        .insert(utt_id, (event.region_id, event.sequence, latencies));
-                }
-                Ok(_) => {}
-                Err(err) => {
-                    let _ = self.events_tx.send(IpcServerMessage::PipelineError {
-                        code: "TTS_ERROR".into(),
-                        message_vi: format!("Lỗi đọc giọng nói (TTS): {err}"),
-                        detail: Some(err.to_string()),
-                    });
-                }
+    async fn dispatch_tts_immediately(
+        &self,
+        region_id: &str,
+        sequence: u64,
+        vietnamese_text: &str,
+        latencies: StageLatenciesMs,
+    ) {
+        {
+            let mut map = self.utterance_to_subtitle.lock();
+            if map.len() > 64 {
+                map.clear();
+            }
+        }
+
+        match self.tts.speak_latest(vietnamese_text).await {
+            Ok(utt_id) if utt_id > 0 => {
+                self.utterance_to_subtitle.lock().insert(
+                    utt_id,
+                    (region_id.to_string(), sequence, latencies),
+                );
+            }
+            Ok(_) => {}
+            Err(err) => {
+                let _ = self.events_tx.send(IpcServerMessage::PipelineError {
+                    code: "TTS_ERROR".into(),
+                    message_vi: format!("Lỗi đọc giọng nói (TTS): {err}"),
+                    detail: Some(err.to_string()),
+                });
             }
         }
     }
@@ -673,13 +781,34 @@ impl IpcCommandHandler for PipelineCoordinator {
             IpcRequest::UpdateSettings { settings, .. } => {
                 let prev_tts_mode = self.settings.read().tts_execution_mode;
                 let prev_tts_enabled = self.settings.read().tts_enabled;
+                let prev_overlap = self.settings.read().tts_overlap_policy;
                 let prev_audio_dev = self.settings.read().audio_output_device.clone();
                 self.tts.set_volume(settings.tts_volume);
                 if settings.audio_output_device != prev_audio_dev {
                     self.tts.set_output_device(settings.audio_output_device.clone());
                 }
                 if prev_tts_enabled && !settings.tts_enabled {
+                    self.tts_wait_queue.lock().clear();
                     self.tts.stop_all().await;
+                } else if prev_overlap == TtsOverlapPolicy::WaitFinish
+                    && settings.tts_overlap_policy == TtsOverlapPolicy::SkipToLatest
+                {
+                    // If user switches to SkipToLatest while sentences are waiting, jump straight to newest!
+                    let newest_queued = {
+                        let mut q = self.tts_wait_queue.lock();
+                        let last = q.pop_back();
+                        q.clear();
+                        last
+                    };
+                    if let Some(item) = newest_queued {
+                        self.dispatch_tts_immediately(
+                            &item.region_id,
+                            item.sequence,
+                            &item.vietnamese_text,
+                            item.latencies,
+                        )
+                        .await;
+                    }
                 }
                 *self.provider_status.write() =
                     format!("Sẵn sàng ({})", settings.active_provider.display_name());

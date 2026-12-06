@@ -1,6 +1,7 @@
 using LumaTranslate_WinUI.Controls;
 using LumaTranslate_WinUI.Overlays;
 using LumaTranslate_WinUI.Services;
+using LumaTranslate_WinUI.ViewModels;
 using LumaTranslate_WinUI.Views;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -10,6 +11,7 @@ namespace LumaTranslate_WinUI;
 
 public sealed partial class MainWindow : Window
 {
+    public MainViewModel ViewModel => App.ViewModel;
     private SubtitleOverlayWindow? _overlayWindow;
     private (ulong Hwnd, bool CaptureExcluded, int X, int Y, uint Width, uint Height)? _lastRegisteredOverlay;
     private CancellationTokenSource? _overlayBoundsDebounceCts;
@@ -203,6 +205,11 @@ public sealed partial class MainWindow : Window
                     DispatcherQueue.TryEnqueue(() => _lastRegisteredOverlay = null);
                 }
             };
+
+            if (AppUpdateService.LoadPreferences().AutoCheckOnStartup)
+            {
+                _ = RunStartupUpdateCheckAsync();
+            }
         }
         else if (App.ViewModel.OverlayVisible)
         {
@@ -277,6 +284,94 @@ public sealed partial class MainWindow : Window
         catch
         {
             _lastRegisteredOverlay = null;
+        }
+    }
+
+    private async Task RunStartupUpdateCheckAsync()
+    {
+        try
+        {
+            await Task.Delay(2500).ConfigureAwait(false);
+            if (_shuttingDown || _uninstalling)
+            {
+                return;
+            }
+            await App.ViewModel.CheckForAppUpdatesAsync(interactiveFeedback: false).ConfigureAwait(false);
+        }
+        catch
+        {
+        }
+    }
+
+    public async Task CheckAndShowUpdateDialogAsync(bool? includePrereleasesOverride = null)
+    {
+        if (RootShellGrid.XamlRoot is null)
+        {
+            return;
+        }
+
+        // If an update was already discovered and no filter override changed, open dialog right away!
+        if (includePrereleasesOverride is null && App.ViewModel.LatestAvailableUpdate is { } cachedRelease)
+        {
+            await UpdateDialog.ShowAsync(
+                RootShellGrid.XamlRoot,
+                cachedRelease,
+                AppUpdateService.CurrentVersionTag,
+                ShutdownForSelfUpdateAsync);
+            return;
+        }
+
+        UpdateCheckResult res = await App.ViewModel.CheckForAppUpdatesAsync(
+            interactiveFeedback: true,
+            includePrereleasesOverride: includePrereleasesOverride);
+
+        if (res.IsUpdateAvailable && res.LatestRelease is not null && RootShellGrid.XamlRoot is not null)
+        {
+            await UpdateDialog.ShowAsync(
+                RootShellGrid.XamlRoot,
+                res.LatestRelease,
+                res.CurrentTag,
+                ShutdownForSelfUpdateAsync);
+        }
+    }
+
+    public async Task OpenCachedUpdateDialogAsync()
+    {
+        if (RootShellGrid.XamlRoot is null || App.ViewModel.LatestAvailableUpdate is not { } release)
+        {
+            return;
+        }
+        await UpdateDialog.ShowAsync(
+            RootShellGrid.XamlRoot,
+            release,
+            AppUpdateService.CurrentVersionTag,
+            ShutdownForSelfUpdateAsync);
+    }
+
+    private async Task ShutdownForSelfUpdateAsync()
+    {
+        _shuttingDown = true;
+        _overlayBoundsDebounceCts?.Cancel();
+        _overlayBoundsDebounceCts?.Dispose();
+        _overlayBoundsDebounceCts = null;
+
+        _overlayWindow?.Close();
+        _overlayWindow = null;
+
+        await App.ViewModel.ShutdownAsync();
+        Close();
+    }
+
+    private async void TopBarUpdateBtn_Click(object sender, RoutedEventArgs e)
+    {
+        TopBarUpdateBtn.IsEnabled = false;
+        try
+        {
+            await CheckAndShowUpdateDialogAsync();
+        }
+        finally
+        {
+            TopBarUpdateBtn.IsEnabled = true;
         }
     }
 

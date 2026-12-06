@@ -150,13 +150,20 @@
                                 Header="Chế độ &amp; giọng đọc tiếng Việt" />
 
                             <ComboBox
-                                x:Name="SetupOverlayThemeCombo"
+                                x:Name="SetupTtsOverlapCombo"
                                 Grid.Row="1"
                                 Grid.Column="0"
-                                Grid.ColumnSpan="2"
+                                HorizontalAlignment="Stretch"
+                                AutomationProperties.AutomationId="SetupTtsOverlapCombo"
+                                Header="Khi có câu dịch mới lúc đang đọc" />
+
+                            <ComboBox
+                                x:Name="SetupOverlayThemeCombo"
+                                Grid.Row="1"
+                                Grid.Column="1"
                                 HorizontalAlignment="Stretch"
                                 AutomationProperties.AutomationId="SetupOverlayThemeCombo"
-                                Header="Phong cách trang trí ô hiện Vietsub (trong suốt, Cuti Anime, Neon...)" />
+                                Header="Phong cách trang trí ô Vietsub" />
                         </Grid>
                     </StackPanel>
 

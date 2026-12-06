@@ -121,6 +121,11 @@ public sealed partial class TranslatePage : Page
         await ViewModel.SetTtsEnabledQuickAsync(!ViewModel.IsTtsEnabled);
     }
 
+    private async void QuickTtsOverlapBtn_Click(object sender, RoutedEventArgs e)
+    {
+        await ViewModel.ToggleTtsOverlapPolicyQuickAsync();
+    }
+
     private async void GrantConsentBtn_Click(object sender, RoutedEventArgs e)
     {
         await ViewModel.GrantCloudConsentAsync();

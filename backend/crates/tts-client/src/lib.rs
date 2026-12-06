@@ -45,6 +45,9 @@ pub trait SpeechSynthesizer: Send + Sync {
     /// `latest-subtitle-wins` semantics.
     async fn speak_latest(&self, vietnamese_text: &str) -> Result<u64, TtsClientError>;
     async fn stop_all(&self);
+    fn is_busy(&self) -> bool {
+        false
+    }
     async fn set_execution_mode(&self, mode: TtsExecutionMode) -> Result<(), TtsClientError>;
     fn set_volume(&self, volume: f32);
     fn set_output_device(&self, _device_name: Option<String>) {}
@@ -76,6 +79,7 @@ pub struct SupervisedTtsClient {
     child_proc: Arc<Mutex<Option<Child>>>,
     state: Arc<RwLock<WorkerRuntimeState>>,
     latest_utterance_id: Arc<AtomicU64>,
+    active_synthesis_id: Arc<AtomicU64>,
     next_request_id: AtomicU64,
     last_spoken_text: RwLock<Option<String>>,
     timing_tx: Option<mpsc::Sender<SpeechTimingReport>>,
@@ -91,6 +95,7 @@ impl SupervisedTtsClient {
             config,
             audio,
             Arc::new(AtomicU64::new(0)),
+            Arc::new(AtomicU64::new(0)),
             timing_tx,
         )
     }
@@ -99,6 +104,7 @@ impl SupervisedTtsClient {
         config: TtsWorkerConfig,
         audio: Arc<AudioPlayer>,
         latest_utterance_id: Arc<AtomicU64>,
+        active_synthesis_id: Arc<AtomicU64>,
         timing_tx: Option<mpsc::Sender<SpeechTimingReport>>,
     ) -> Self {
         Self {
@@ -108,6 +114,7 @@ impl SupervisedTtsClient {
             child_proc: Arc::new(Mutex::new(None)),
             state: Arc::new(RwLock::new(WorkerRuntimeState::default())),
             latest_utterance_id,
+            active_synthesis_id,
             next_request_id: AtomicU64::new(1),
             last_spoken_text: RwLock::new(None),
             timing_tx,
@@ -161,11 +168,20 @@ impl SupervisedTtsClient {
         cleaned: &str,
     ) -> Result<u64, TtsClientError> {
         *self.last_spoken_text.write() = Some(cleaned.to_string());
+        self.active_synthesis_id.store(utterance_id, Ordering::Release);
 
         let mut guard = self.stdin_tx.lock().await;
         if guard.is_none() || !self.state.read().ready {
             let is_restart = guard.is_some();
-            self.spawn_worker_locked(&mut guard, is_restart).await?;
+            if let Err(e) = self.spawn_worker_locked(&mut guard, is_restart).await {
+                let _ = self.active_synthesis_id.compare_exchange(
+                    utterance_id,
+                    0,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                );
+                return Err(e);
+            }
         }
 
         let req = serde_json::json!({
@@ -183,11 +199,25 @@ impl SupervisedTtsClient {
 
         if send_res.is_err() {
             tracing::warn!("TTS worker pipe broken; restarting worker and retrying utterance");
-            self.spawn_worker_locked(&mut guard, true).await?;
+            if let Err(e) = self.spawn_worker_locked(&mut guard, true).await {
+                let _ = self.active_synthesis_id.compare_exchange(
+                    utterance_id,
+                    0,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                );
+                return Err(e);
+            }
             if let Some(ref mut stdin) = *guard {
-                write_worker_frame(stdin, &req, &[])
-                    .await
-                    .map_err(|e| TtsClientError::Ipc(e.to_string()))?;
+                if let Err(e) = write_worker_frame(stdin, &req, &[]).await {
+                    let _ = self.active_synthesis_id.compare_exchange(
+                        utterance_id,
+                        0,
+                        Ordering::AcqRel,
+                        Ordering::Acquire,
+                    );
+                    return Err(TtsClientError::Ipc(e.to_string()));
+                }
             }
         }
 
@@ -316,6 +346,7 @@ impl SupervisedTtsClient {
         let audio = Arc::clone(&self.audio);
         let state = Arc::clone(&self.state);
         let latest_id = Arc::clone(&self.latest_utterance_id);
+        let active_synth = Arc::clone(&self.active_synthesis_id);
         let timing_tx = self.timing_tx.clone();
 
         tokio::spawn(async move {
@@ -355,6 +386,12 @@ impl SupervisedTtsClient {
                                 let _ = audio.append_f32_le_bytes(utt_id, sr, channels, &payload);
                             }
                             "done" => {
+                                let _ = active_synth.compare_exchange(
+                                    utt_id,
+                                    0,
+                                    Ordering::AcqRel,
+                                    Ordering::Acquire,
+                                );
                                 first_audio_timers.remove(&utt_id);
                                 let first_ms = header
                                     .get("first_chunk_latency_ms")
@@ -386,10 +423,17 @@ impl SupervisedTtsClient {
                                 }
                             }
                             "cancelled" => {
+                                let _ = active_synth.compare_exchange(
+                                    utt_id,
+                                    0,
+                                    Ordering::AcqRel,
+                                    Ordering::Acquire,
+                                );
                                 first_audio_timers.remove(&utt_id);
                             }
                             _ => {
                                 if header.get("ok").and_then(|v| v.as_bool()) == Some(false) {
+                                    active_synth.store(0, Ordering::Release);
                                     if let Some(err_str) =
                                         header.get("error").and_then(|v| v.as_str())
                                     {
@@ -401,6 +445,7 @@ impl SupervisedTtsClient {
                         }
                     }
                     Err(err) => {
+                        active_synth.store(0, Ordering::Release);
                         tracing::warn!("TTS worker stdout closed/broken: {err}");
                         let mut st = state.write();
                         st.ready = false;
@@ -431,6 +476,7 @@ impl SpeechSynthesizer for SupervisedTtsClient {
 
     async fn stop_all(&self) {
         let new_floor = self.latest_utterance_id.fetch_add(1, Ordering::AcqRel) + 1;
+        self.active_synthesis_id.store(0, Ordering::Release);
         self.audio.stop_immediately();
         *self.last_spoken_text.write() = None;
 
@@ -446,6 +492,10 @@ impl SpeechSynthesizer for SupervisedTtsClient {
                 let _ = write_worker_frame(stdin, &cancel_req, &[]).await;
             }
         }
+    }
+
+    fn is_busy(&self) -> bool {
+        self.active_synthesis_id.load(Ordering::Acquire) != 0 || self.audio.is_playing()
     }
 
     async fn set_execution_mode(&self, mode: TtsExecutionMode) -> Result<(), TtsClientError> {
@@ -514,6 +564,7 @@ pub struct HybridTtsClient {
     mode: RwLock<TtsExecutionMode>,
     audio: Arc<AudioPlayer>,
     latest_utterance_id: Arc<AtomicU64>,
+    active_synthesis_id: Arc<AtomicU64>,
     utterance_watch_tx: watch::Sender<u64>,
     edge: EdgeTtsClient,
     local: SupervisedTtsClient,
@@ -527,11 +578,13 @@ impl HybridTtsClient {
         timing_tx: Option<mpsc::Sender<SpeechTimingReport>>,
     ) -> Self {
         let latest_utterance_id = Arc::new(AtomicU64::new(0));
+        let active_synthesis_id = Arc::new(AtomicU64::new(0));
         let (utterance_watch_tx, _) = watch::channel(0u64);
         let edge = EdgeTtsClient::new(
             initial_mode,
             Arc::clone(&audio),
             Arc::clone(&latest_utterance_id),
+            Arc::clone(&active_synthesis_id),
             utterance_watch_tx.clone(),
             timing_tx.clone(),
         );
@@ -543,12 +596,14 @@ impl HybridTtsClient {
             adjusted_local_cfg,
             Arc::clone(&audio),
             Arc::clone(&latest_utterance_id),
+            Arc::clone(&active_synthesis_id),
             timing_tx,
         );
         Self {
             mode: RwLock::new(initial_mode),
             audio,
             latest_utterance_id,
+            active_synthesis_id,
             utterance_watch_tx,
             edge,
             local,
@@ -588,10 +643,15 @@ impl SpeechSynthesizer for HybridTtsClient {
     async fn stop_all(&self) {
         let new_floor = self.latest_utterance_id.fetch_add(1, Ordering::AcqRel) + 1;
         let _ = self.utterance_watch_tx.send(new_floor);
+        self.active_synthesis_id.store(0, Ordering::Release);
         self.audio.stop_immediately();
         if !self.mode.read().is_edge_online() {
             self.local.stop_all().await;
         }
+    }
+
+    fn is_busy(&self) -> bool {
+        self.active_synthesis_id.load(Ordering::Acquire) != 0 || self.audio.is_playing()
     }
 
     async fn set_execution_mode(&self, mode: TtsExecutionMode) -> Result<(), TtsClientError> {

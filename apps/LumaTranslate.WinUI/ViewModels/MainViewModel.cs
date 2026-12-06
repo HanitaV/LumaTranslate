@@ -22,6 +22,11 @@ public sealed record TtsModeOption(string Id, string DisplayVi)
     public override string ToString() => DisplayVi;
 }
 
+public sealed record TtsOverlapOption(string Id, string DisplayVi)
+{
+    public override string ToString() => DisplayVi;
+}
+
 public sealed record OverlayThemeOption(string Id, string DisplayVi)
 {
     public override string ToString() => DisplayVi;
@@ -134,6 +139,12 @@ public sealed class MainViewModel : INotifyPropertyChanged
         new("cpu", "VieNeu-TTS Cục bộ — CPU (ONNX Runtime)"),
     ];
 
+    public static IReadOnlyList<TtsOverlapOption> SupportedTtsOverlapPolicies { get; } =
+    [
+        new("skip_to_latest", "⏭️ Ngắt câu cũ, đọc ngay bản dịch mới (Skip • Mặc định)"),
+        new("wait_finish", "⏳ Đợi đọc xong câu hiện tại rồi mới đọc bản dịch mới"),
+    ];
+
     public static IReadOnlyList<OverlayThemeOption> SupportedOverlayThemes { get; } =
     [
         new("classic_dark", "Cổ điển tối giản (Nền tối dịu mắt)"),
@@ -174,6 +185,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private bool _bannerIsError;
     private bool _overlayVisible = true;
     private string _defaultNewRegionLanguage = "auto";
+    private bool _checkingUpdate;
+    private ReleaseUpdateInfo? _latestAvailableUpdate;
+    private string _lastUpdateCheckStatusText = $"Phiên bản đang chạy: {AppUpdateService.CurrentVersionTag}";
 
     public ObservableCollection<RegionItemViewModel> Regions { get; } = [];
     public ObservableCollection<HistoryItemViewModel> HistoryItems { get; } = [];
@@ -371,6 +385,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(IsOverlayMoveMode));
         OnPropertyChanged(nameof(MoveOverlayButtonText));
         OnPropertyChanged(nameof(IsTtsEnabled));
+        OnPropertyChanged(nameof(TtsOverlapQuickButtonText));
         OnPropertyChanged(nameof(CurrentOverlayThemeDisplay));
 
         // Sync region collection preserving UI selection where possible
@@ -600,6 +615,67 @@ public sealed class MainViewModel : INotifyPropertyChanged
             ?.DisplayVi
         ?? SupportedOverlayThemes[0].DisplayVi;
 
+    public string AppVersionText => AppUpdateService.CurrentVersionTag;
+    public ReleaseUpdateInfo? LatestAvailableUpdate => _latestAvailableUpdate;
+    public bool HasAvailableUpdate => _latestAvailableUpdate is not null;
+    public Visibility AvailableUpdateButtonVisibility =>
+        _latestAvailableUpdate is not null ? Visibility.Visible : Visibility.Collapsed;
+
+    public string TopBarUpdateButtonText => _checkingUpdate
+        ? "⏳ Kiểm tra..."
+        : (_latestAvailableUpdate is not null
+            ? $"⬆️ {_latestAvailableUpdate.TagName}"
+            : $"🔄 {AppVersionText}");
+
+    public string LastUpdateCheckStatusText
+    {
+        get => _lastUpdateCheckStatusText;
+        private set => SetField(ref _lastUpdateCheckStatusText, value);
+    }
+
+    public async Task<UpdateCheckResult> CheckForAppUpdatesAsync(
+        bool interactiveFeedback = true,
+        bool? includePrereleasesOverride = null)
+    {
+        _checkingUpdate = true;
+        OnPropertyChanged(nameof(TopBarUpdateButtonText));
+        LastUpdateCheckStatusText = "Đang kết nối GitHub Releases để kiểm tra phiên bản mới...";
+
+        try
+        {
+            UpdateCheckResult res = await AppUpdateService.CheckForUpdatesAsync(includePrereleasesOverride);
+            EnqueueUi(() =>
+            {
+                _latestAvailableUpdate = res.IsUpdateAvailable ? res.LatestRelease : null;
+                LastUpdateCheckStatusText = res.StatusMessageVi;
+                OnPropertyChanged(nameof(LatestAvailableUpdate));
+                OnPropertyChanged(nameof(HasAvailableUpdate));
+                OnPropertyChanged(nameof(AvailableUpdateButtonVisibility));
+                OnPropertyChanged(nameof(TopBarUpdateButtonText));
+
+                if (interactiveFeedback && !res.IsUpdateAvailable)
+                {
+                    ShowBanner(res.StatusMessageVi, isError: !res.Success);
+                }
+                else if (!interactiveFeedback && res.IsUpdateAvailable && res.LatestRelease is not null)
+                {
+                    ShowBanner(
+                        $"Đã có phiên bản mới {res.LatestRelease.TagName}! Nhấn nút '⬆️ Bản mới {res.LatestRelease.TagName}' ở góc phải trên cùng để xem chi tiết & cập nhật tự động.",
+                        isError: false);
+                }
+            });
+            return res;
+        }
+        finally
+        {
+            EnqueueUi(() =>
+            {
+                _checkingUpdate = false;
+                OnPropertyChanged(nameof(TopBarUpdateButtonText));
+            });
+        }
+    }
+
     private void SyncAudioDevices(IReadOnlyList<AudioOutputDeviceDto>? devices)
     {
         var desired = new List<AudioOutputOption>
@@ -768,6 +844,27 @@ public sealed class MainViewModel : INotifyPropertyChanged
         _settings.TtsEnabled = enabled;
         OnPropertyChanged(nameof(IsTtsEnabled));
         await SaveSettingsAsync(_settings);
+    }
+
+    public string TtsOverlapQuickButtonText =>
+        string.Equals(_settings.TtsOverlapPolicy, "wait_finish", StringComparison.OrdinalIgnoreCase)
+            ? "⏳ Đợi đọc xong"
+            : "⏭️ Skip đọc câu mới";
+
+    public async Task ToggleTtsOverlapPolicyQuickAsync()
+    {
+        bool currentlyWait = string.Equals(
+            _settings.TtsOverlapPolicy,
+            "wait_finish",
+            StringComparison.OrdinalIgnoreCase);
+
+        _settings.TtsOverlapPolicy = currentlyWait ? "skip_to_latest" : "wait_finish";
+        OnPropertyChanged(nameof(TtsOverlapQuickButtonText));
+
+        string notice = currentlyWait
+            ? "Chế độ đọc TTS: Ngắt câu cũ để đọc ngay bản dịch mới nhất."
+            : "Chế độ đọc TTS: Đợi đọc hết câu hiện tại rồi mới đọc bản dịch tiếp theo.";
+        await SaveSettingsAsync(_settings, notice);
     }
 
     public async Task<(bool Ok, string MessageVi)> TestTtsPlaybackAsync(

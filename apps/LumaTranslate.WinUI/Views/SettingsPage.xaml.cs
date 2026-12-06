@@ -18,6 +18,7 @@ public sealed partial class SettingsPage : Page
         DefaultLangCombo.ItemsSource = MainViewModel.SupportedLanguages;
         ProviderCombo.ItemsSource = MainViewModel.SupportedProviders;
         TtsModeCombo.ItemsSource = MainViewModel.SupportedTtsModes;
+        TtsOverlapCombo.ItemsSource = MainViewModel.SupportedTtsOverlapPolicies;
         AudioOutputDeviceCombo.ItemsSource = ViewModel.AudioDevices;
         OverlayThemeCombo.ItemsSource = MainViewModel.SupportedOverlayThemes;
         OverlayTextColorCombo.ItemsSource = MainViewModel.SupportedOverlayTextColors;
@@ -95,6 +96,10 @@ public sealed partial class SettingsPage : Page
                 .FirstOrDefault(m => m.Id == s.TtsExecutionMode)
                 ?? MainViewModel.SupportedTtsModes[0];
 
+            TtsOverlapCombo.SelectedItem = MainViewModel.SupportedTtsOverlapPolicies
+                .FirstOrDefault(o => string.Equals(o.Id, s.TtsOverlapPolicy, StringComparison.OrdinalIgnoreCase))
+                ?? MainViewModel.SupportedTtsOverlapPolicies[0];
+
             string savedDevice = s.AudioOutputDevice ?? string.Empty;
             AudioOutputDeviceCombo.SelectedItem = ViewModel.AudioDevices
                 .FirstOrDefault(d => string.Equals(d.Id, savedDevice, StringComparison.OrdinalIgnoreCase))
@@ -115,6 +120,10 @@ public sealed partial class SettingsPage : Page
             OverlayXBox.Value = s.Overlay.X;
             OverlayYBox.Value = s.Overlay.Y;
             ClickThroughSwitch.IsOn = s.Overlay.LockedClickThrough;
+
+            UpdatePreferences upPrefs = AppUpdateService.LoadPreferences();
+            AutoCheckUpdatesCheckBox.IsChecked = upPrefs.AutoCheckOnStartup;
+            IncludePrereleaseUpdatesCheckBox.IsChecked = upPrefs.IncludePrereleases;
         }
         finally
         {
@@ -168,6 +177,7 @@ public sealed partial class SettingsPage : Page
 
         string providerId = (ProviderCombo.SelectedItem as ProviderOption)?.Id ?? "edge";
         string ttsMode = (TtsModeCombo.SelectedItem as TtsModeOption)?.Id ?? "edge_hoaimy";
+        string ttsOverlap = (TtsOverlapCombo.SelectedItem as TtsOverlapOption)?.Id ?? "skip_to_latest";
         string? audioDevice = NullIfBlank((AudioOutputDeviceCombo.SelectedItem as AudioOutputOption)?.Id);
 
         return new AppSettingsDto
@@ -189,6 +199,7 @@ public sealed partial class SettingsPage : Page
             TtsEnabled = TtsAutoSwitch.IsOn,
             TtsVolume = (float)Math.Clamp(VolumeSlider.Value / 100.0, 0.0, 1.5),
             TtsExecutionMode = ttsMode,
+            TtsOverlapPolicy = ttsOverlap,
             AudioOutputDevice = audioDevice,
             Overlay = CollectOverlayFromForm(),
         };
@@ -314,8 +325,55 @@ public sealed partial class SettingsPage : Page
         _loadingForm = false;
     }
 
+    private void UpdatePreferencesCheckBox_Click(object sender, RoutedEventArgs e)
+    {
+        if (_loadingForm)
+        {
+            return;
+        }
+        UpdatePreferences prefs = AppUpdateService.LoadPreferences();
+        prefs.AutoCheckOnStartup = AutoCheckUpdatesCheckBox.IsChecked == true;
+        prefs.IncludePrereleases = IncludePrereleaseUpdatesCheckBox.IsChecked == true;
+        AppUpdateService.SavePreferences(prefs);
+    }
+
+    private async void SettingsCheckUpdateBtn_Click(object sender, RoutedEventArgs e)
+    {
+        SettingsCheckUpdateBtn.IsEnabled = false;
+        try
+        {
+            bool includePre = IncludePrereleaseUpdatesCheckBox.IsChecked == true;
+            if (App.MainWindowInstance is not null)
+            {
+                await App.MainWindowInstance.CheckAndShowUpdateDialogAsync(includePrereleasesOverride: includePre);
+            }
+            else
+            {
+                await ViewModel.CheckForAppUpdatesAsync(interactiveFeedback: true, includePrereleasesOverride: includePre);
+            }
+        }
+        finally
+        {
+            SettingsCheckUpdateBtn.IsEnabled = true;
+        }
+    }
+
+    private async void SettingsInstallUpdateBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (App.MainWindowInstance is not null)
+        {
+            await App.MainWindowInstance.OpenCachedUpdateDialogAsync();
+        }
+    }
+
+    private void SettingsOpenReleasesBtn_Click(object sender, RoutedEventArgs e)
+    {
+        AppUpdateService.OpenUrlInBrowser(AppUpdateService.ReleasesPageUrl);
+    }
+
     private async void SaveSettingsBtn_Click(object sender, RoutedEventArgs e)
     {
+        UpdatePreferencesCheckBox_Click(sender, e);
         if (DefaultLangCombo.SelectedItem is LanguageOption lang)
         {
             ViewModel.DefaultNewRegionLanguage = lang.Code;

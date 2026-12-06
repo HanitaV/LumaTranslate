@@ -13,7 +13,8 @@ use luma_app::{CoordinatorIpcAdapter, PipelineCoordinator};
 use luma_capture::{CaptureError, CroppedFrame, ScreenCapturer};
 use luma_core::{
     AppSettings, CaptureRegion, GpuTelemetry, IpcRequest, IpcServerMessage, MonitorInfo,
-    OcrRecognitionOutput, TranslationProviderKind, TtsExecutionMode, WorkerRuntimeState,
+    OcrRecognitionOutput, TranslationProviderKind, TtsExecutionMode, TtsOverlapPolicy,
+    WorkerRuntimeState,
 };
 use luma_ipc::IpcCommandHandler;
 use luma_ocr_client::{OcrBackend, OcrClientError};
@@ -242,6 +243,10 @@ impl TranslationProvider for ControlledCloudProvider {
 
 struct RecordingTtsMock {
     spoken: Mutex<Vec<String>>,
+    spoken_timestamps: Mutex<Vec<(String, std::time::Instant)>>,
+    busy_until: Mutex<Option<std::time::Instant>>,
+    utterance_duration_ms: AtomicU64,
+    interrupted_while_busy: AtomicUsize,
     stop_calls: AtomicUsize,
     next_id: AtomicU64,
     active_playing: AtomicBool,
@@ -251,6 +256,10 @@ impl RecordingTtsMock {
     fn new() -> Self {
         Self {
             spoken: Mutex::new(Vec::new()),
+            spoken_timestamps: Mutex::new(Vec::new()),
+            busy_until: Mutex::new(None),
+            utterance_duration_ms: AtomicU64::new(0),
+            interrupted_while_busy: AtomicUsize::new(0),
             stop_calls: AtomicUsize::new(0),
             next_id: AtomicU64::new(1),
             active_playing: AtomicBool::new(false),
@@ -261,14 +270,37 @@ impl RecordingTtsMock {
 #[async_trait]
 impl SpeechSynthesizer for RecordingTtsMock {
     async fn speak_latest(&self, vietnamese_text: &str) -> Result<u64, TtsClientError> {
+        let now = std::time::Instant::now();
+        {
+            let mut busy = self.busy_until.lock();
+            if busy.is_some_and(|deadline| now < deadline) {
+                self.interrupted_while_busy.fetch_add(1, Ordering::SeqCst);
+            }
+            let dur_ms = self.utterance_duration_ms.load(Ordering::SeqCst);
+            if dur_ms > 0 {
+                *busy = Some(now + Duration::from_millis(dur_ms));
+            } else {
+                *busy = None;
+            }
+        }
         self.active_playing.store(true, Ordering::SeqCst);
         self.spoken.lock().push(vietnamese_text.to_string());
+        self.spoken_timestamps
+            .lock()
+            .push((vietnamese_text.to_string(), now));
         Ok(self.next_id.fetch_add(1, Ordering::SeqCst))
     }
 
     async fn stop_all(&self) {
+        *self.busy_until.lock() = None;
         self.active_playing.store(false, Ordering::SeqCst);
         self.stop_calls.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn is_busy(&self) -> bool {
+        self.busy_until
+            .lock()
+            .is_some_and(|deadline| std::time::Instant::now() < deadline)
     }
 
     async fn set_execution_mode(&self, _mode: TtsExecutionMode) -> Result<(), TtsClientError> {
@@ -783,6 +815,142 @@ async fn audio_device_enumeration_chime_test_and_overlay_theme_persistence_work(
         }
         other => panic!("Unexpected UpdateSettings response: {other:?}"),
     }
+
+    coord.shutdown_all().await;
+    let _ = std::fs::remove_file(&db_path);
+}
+
+#[tokio::test]
+async fn tts_overlap_wait_finish_waits_for_current_sentence_while_skip_interrupts() {
+    let db_path = std::env::temp_dir().join(format!("luma_int_5_{}.db", std::process::id()));
+    let _ = std::fs::remove_file(&db_path);
+    let store = Arc::new(LumaStore::open_at_path(db_path.clone(), 32).unwrap());
+
+    let capturer = Arc::new(ScriptedCapturer::new());
+    let ocr = Arc::new(ScriptedOcrBackend::new());
+    let cloud = Arc::new(ControlledCloudProvider::new());
+    let translator = Arc::new(CloudTranslationManager::new(Arc::clone(&store)));
+    translator.register_custom_provider(TranslationProviderKind::Edge, cloud);
+
+    // Each spoken sentence takes 420ms to finish playing
+    let tts = Arc::new(RecordingTtsMock::new());
+    tts.utterance_duration_ms.store(420, Ordering::SeqCst);
+
+    ocr.map_seed(20, "Hello! Welcome back.", "en");
+    ocr.map_seed(11, "また会えて嬉しい。", "ja");
+    ocr.map_seed(30, "很高兴再次见到你。", "zh");
+    ocr.map_seed(40, "다시 만나서 반가워요.", "ko");
+
+    let (events_tx, _) = broadcast::channel(64);
+    let coord = PipelineCoordinator::new(
+        Arc::clone(&store),
+        capturer.clone(),
+        ocr,
+        translator,
+        tts.clone(),
+        events_tx,
+        CancellationToken::new(),
+        None,
+    );
+    let adapter = CoordinatorIpcAdapter(Arc::clone(&coord));
+
+    adapter
+        .handle_request(IpcRequest::UpsertRegion {
+            request_id: 1,
+            region: CaptureRegion {
+                id: "r-tts".into(),
+                name: "Vùng TTS".into(),
+                monitor_id: "mon-primary".into(),
+                x: 100,
+                y: 700,
+                width: 600,
+                height: 100,
+                dpi_scale: 1.0,
+                source_language: "auto".into(),
+                enabled: true,
+            },
+        })
+        .await;
+
+    // 1. Test `WaitFinish`: sentence 2 arrives ~200ms after sentence 1 (while sentence 1 still has ~220ms left).
+    // Sentence 1 MUST NOT be interrupted, and sentence 2 MUST start >= 400ms after sentence 1!
+    adapter
+        .handle_request(IpcRequest::UpdateSettings {
+            request_id: 2,
+            settings: AppSettings {
+                monitoring_interval_ms: 100,
+                cloud_consent_granted: true,
+                tts_enabled: true,
+                tts_overlap_policy: TtsOverlapPolicy::WaitFinish,
+                ..Default::default()
+            },
+        })
+        .await;
+
+    for seed in [20u8, 20, 11, 11] {
+        capturer.push_frame_seed("r-tts", seed);
+    }
+    adapter
+        .handle_request(IpcRequest::StartMonitoring { request_id: 3 })
+        .await;
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(4);
+    while tts.spoken_timestamps.lock().len() < 2 && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+
+    let wait_log = tts.spoken_timestamps.lock().clone();
+    assert_eq!(wait_log.len(), 2, "Expected both sentences spoken sequentially");
+    assert_eq!(
+        tts.interrupted_while_busy.load(Ordering::SeqCst),
+        0,
+        "WaitFinish must NEVER interrupt an active sentence!"
+    );
+    let gap_ms = wait_log[1].1.duration_since(wait_log[0].1).as_millis();
+    assert!(
+        gap_ms >= 400,
+        "Sentence 2 must wait until Sentence 1 (420ms) finishes; actual gap={gap_ms}ms"
+    );
+
+    adapter
+        .handle_request(IpcRequest::StopMonitoring { request_id: 4 })
+        .await;
+
+    // 2. Test `SkipToLatest`: sentence 4 arrives ~200ms after sentence 3 (while sentence 3 is still playing).
+    // Sentence 3 MUST be interrupted immediately (`interrupted_while_busy >= 1`)!
+    tts.spoken_timestamps.lock().clear();
+    tts.interrupted_while_busy.store(0, Ordering::SeqCst);
+
+    adapter
+        .handle_request(IpcRequest::UpdateSettings {
+            request_id: 5,
+            settings: AppSettings {
+                monitoring_interval_ms: 100,
+                cloud_consent_granted: true,
+                tts_enabled: true,
+                tts_overlap_policy: TtsOverlapPolicy::SkipToLatest,
+                ..Default::default()
+            },
+        })
+        .await;
+
+    for seed in [30u8, 30, 40, 40] {
+        capturer.push_frame_seed("r-tts", seed);
+    }
+    adapter
+        .handle_request(IpcRequest::StartMonitoring { request_id: 6 })
+        .await;
+
+    let deadline2 = tokio::time::Instant::now() + Duration::from_secs(3);
+    while tts.spoken_timestamps.lock().len() < 2 && tokio::time::Instant::now() < deadline2 {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+
+    assert_eq!(tts.spoken_timestamps.lock().len(), 2);
+    assert!(
+        tts.interrupted_while_busy.load(Ordering::SeqCst) >= 1,
+        "SkipToLatest must immediately interrupt the older unfinished sentence!"
+    );
 
     coord.shutdown_all().await;
     let _ = std::fs::remove_file(&db_path);

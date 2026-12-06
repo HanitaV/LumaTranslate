@@ -8,8 +8,10 @@ use rodio::cpal::traits::{DeviceTrait, HostTrait};
 use rodio::{buffer::SamplesBuffer, Decoder, OutputStream, OutputStreamHandle, Sink, Source};
 use std::collections::HashSet;
 use std::io::Cursor;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, Arc};
 use std::thread;
+use std::time::{Duration, Instant};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -155,6 +157,7 @@ enum AudioCmd {
 pub struct AudioPlayer {
     tx: mpsc::Sender<AudioCmd>,
     active_utterance: Mutex<u64>,
+    playing_utterance: Arc<AtomicU64>,
     volume: Mutex<f32>,
     selected_device: Mutex<Option<String>>,
     has_device: bool,
@@ -169,6 +172,8 @@ impl AudioPlayer {
         let (tx, rx) = mpsc::channel::<AudioCmd>();
         let (init_tx, init_rx) = mpsc::sync_channel::<bool>(1);
         let start_dev = initial_device.clone();
+        let playing_utterance = Arc::new(AtomicU64::new(0));
+        let playing_thread_ref = Arc::clone(&playing_utterance);
 
         thread::Builder::new()
             .name("luma-wasapi-audio".to_string())
@@ -180,9 +185,51 @@ impl AudioPlayer {
 
                 let mut current_sink: Option<Sink> = None;
                 let mut current_utterance: u64 = 0;
+                let mut sink_has_samples = false;
+                let mut utterance_started_at: Option<Instant> = None;
                 let mut current_volume: f32 = initial_volume.clamp(0.0, 1.5);
 
-                while let Ok(cmd) = rx.recv() {
+                loop {
+                    let monitoring_playback =
+                        current_sink.is_some() || playing_thread_ref.load(Ordering::Acquire) != 0;
+
+                    let cmd = if monitoring_playback {
+                        match rx.recv_timeout(Duration::from_millis(25)) {
+                            Ok(c) => c,
+                            Err(mpsc::RecvTimeoutError::Timeout) => {
+                                let finished = match current_sink {
+                                    Some(ref sink) => {
+                                        (sink_has_samples && sink.empty())
+                                            || (!sink_has_samples
+                                                && utterance_started_at.is_some_and(|t| {
+                                                    t.elapsed() > Duration::from_secs(3)
+                                                }))
+                                    }
+                                    None => utterance_started_at
+                                        .is_some_and(|t| t.elapsed() > Duration::from_secs(2)),
+                                };
+                                if finished {
+                                    current_sink = None;
+                                    sink_has_samples = false;
+                                    utterance_started_at = None;
+                                    let _ = playing_thread_ref.compare_exchange(
+                                        current_utterance,
+                                        0,
+                                        Ordering::AcqRel,
+                                        Ordering::Acquire,
+                                    );
+                                }
+                                continue;
+                            }
+                            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        }
+                    } else {
+                        match rx.recv() {
+                            Ok(c) => c,
+                            Err(_) => break,
+                        }
+                    };
+
                     match cmd {
                         AudioCmd::BeginUtterance {
                             utterance_id,
@@ -192,6 +239,8 @@ impl AudioPlayer {
                                 old_sink.stop();
                             }
                             current_utterance = utterance_id;
+                            sink_has_samples = false;
+                            utterance_started_at = Some(Instant::now());
                             current_volume = volume.clamp(0.0, 1.5);
                             if stream_pair.is_none() {
                                 stream_pair = open_output_stream_by_name(active_device_name.as_deref());
@@ -200,7 +249,21 @@ impl AudioPlayer {
                                 if let Ok(sink) = Sink::try_new(handle) {
                                     sink.set_volume(current_volume);
                                     current_sink = Some(sink);
+                                } else {
+                                    let _ = playing_thread_ref.compare_exchange(
+                                        utterance_id,
+                                        0,
+                                        Ordering::AcqRel,
+                                        Ordering::Acquire,
+                                    );
                                 }
+                            } else {
+                                let _ = playing_thread_ref.compare_exchange(
+                                    utterance_id,
+                                    0,
+                                    Ordering::AcqRel,
+                                    Ordering::Acquire,
+                                );
                             }
                         }
                         AudioCmd::AppendSamples {
@@ -227,6 +290,8 @@ impl AudioPlayer {
                                     samples,
                                 );
                                 sink.append(buf);
+                                sink_has_samples = true;
+                                playing_thread_ref.store(utterance_id, Ordering::Release);
                             }
                         }
                         AudioCmd::PlayTestChime {
@@ -237,6 +302,9 @@ impl AudioPlayer {
                             if let Some(old_sink) = current_sink.take() {
                                 old_sink.stop();
                             }
+                            sink_has_samples = false;
+                            utterance_started_at = None;
+                            playing_thread_ref.store(0, Ordering::Release);
                             let target_dev = device_override.or_else(|| active_device_name.clone());
                             if target_dev != active_device_name || stream_pair.is_none() {
                                 active_device_name = target_dev;
@@ -249,6 +317,7 @@ impl AudioPlayer {
                                         let chime = synthesize_pleasant_test_chime(48000);
                                         sink.append(SamplesBuffer::new(1, 48000, chime));
                                         current_sink = Some(sink);
+                                        sink_has_samples = true;
                                         let _ = reply.send(Ok(()));
                                     }
                                     Err(e) => {
@@ -267,6 +336,9 @@ impl AudioPlayer {
                                 if let Some(old_sink) = current_sink.take() {
                                     old_sink.stop();
                                 }
+                                sink_has_samples = false;
+                                utterance_started_at = None;
+                                playing_thread_ref.store(0, Ordering::Release);
                                 active_device_name = normalized;
                                 stream_pair = open_output_stream_by_name(active_device_name.as_deref());
                             }
@@ -279,11 +351,15 @@ impl AudioPlayer {
                         }
                         AudioCmd::StopCurrent => {
                             current_utterance = 0;
+                            sink_has_samples = false;
+                            utterance_started_at = None;
+                            playing_thread_ref.store(0, Ordering::Release);
                             if let Some(old_sink) = current_sink.take() {
                                 old_sink.stop();
                             }
                         }
                         AudioCmd::Shutdown => {
+                            playing_thread_ref.store(0, Ordering::Release);
                             if let Some(old_sink) = current_sink.take() {
                                 old_sink.stop();
                             }
@@ -302,6 +378,7 @@ impl AudioPlayer {
         Self {
             tx,
             active_utterance: Mutex::new(0),
+            playing_utterance,
             volume: Mutex::new(initial_volume.clamp(0.0, 1.5)),
             selected_device: Mutex::new(initial_device),
             has_device,
@@ -310,6 +387,10 @@ impl AudioPlayer {
 
     pub fn has_audio_device(&self) -> bool {
         self.has_device
+    }
+
+    pub fn is_playing(&self) -> bool {
+        self.playing_utterance.load(Ordering::Acquire) != 0
     }
 
     pub fn set_output_device(&self, device_name: Option<String>) {
@@ -339,12 +420,23 @@ impl AudioPlayer {
     pub fn begin_utterance(&self, utterance_id: u64) -> Result<(), AudioError> {
         let vol = *self.volume.lock();
         *self.active_utterance.lock() = utterance_id;
+        if self.has_device {
+            self.playing_utterance.store(utterance_id, Ordering::Release);
+        }
         self.tx
             .send(AudioCmd::BeginUtterance {
                 utterance_id,
                 volume: vol,
             })
-            .map_err(|_| AudioError::PlaybackUnavailable)
+            .map_err(|_| {
+                let _ = self.playing_utterance.compare_exchange(
+                    utterance_id,
+                    0,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                );
+                AudioError::PlaybackUnavailable
+            })
     }
 
     pub fn append_f32_le_bytes(
@@ -401,11 +493,13 @@ impl AudioPlayer {
 
     pub fn stop_immediately(&self) {
         *self.active_utterance.lock() = 0;
+        self.playing_utterance.store(0, Ordering::Release);
         let _ = self.tx.send(AudioCmd::StopCurrent);
     }
 
     pub fn shutdown(&self) {
         *self.active_utterance.lock() = 0;
+        self.playing_utterance.store(0, Ordering::Release);
         let _ = self.tx.send(AudioCmd::Shutdown);
     }
 }

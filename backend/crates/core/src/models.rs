@@ -88,6 +88,16 @@ impl TtsExecutionMode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TtsOverlapPolicy {
+    /// Interrupt current speech immediately and speak the newest translation (`latest-subtitle-wins`).
+    #[default]
+    SkipToLatest,
+    /// Wait until the current translation finishes playing before speaking the next translation.
+    WaitFinish,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CaptureRegion {
     pub id: String,
@@ -189,6 +199,8 @@ pub struct AppSettings {
     pub tts_volume: f32,
     pub tts_execution_mode: TtsExecutionMode,
     #[serde(default)]
+    pub tts_overlap_policy: TtsOverlapPolicy,
+    #[serde(default)]
     pub audio_output_device: Option<String>,
     pub overlay: OverlaySettings,
 }
@@ -204,6 +216,7 @@ impl Default for AppSettings {
             tts_enabled: true,
             tts_volume: 1.0,
             tts_execution_mode: TtsExecutionMode::EdgeHoaiMy,
+            tts_overlap_policy: TtsOverlapPolicy::SkipToLatest,
             audio_output_device: None,
             overlay: OverlaySettings::default(),
         }

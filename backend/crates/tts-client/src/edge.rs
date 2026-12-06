@@ -377,9 +377,20 @@ fn extract_header_value<'a>(header_text: &'a str, key: &str) -> Option<&'a str> 
     None
 }
 
+struct ActiveSynthesisGuard(Arc<AtomicU64>, u64);
+
+impl Drop for ActiveSynthesisGuard {
+    fn drop(&mut self) {
+        let _ = self
+            .0
+            .compare_exchange(self.1, 0, Ordering::AcqRel, Ordering::Acquire);
+    }
+}
+
 pub struct EdgeTtsClient {
     audio: Arc<AudioPlayer>,
     latest_utterance_id: Arc<AtomicU64>,
+    active_synthesis_id: Arc<AtomicU64>,
     utterance_watch_tx: watch::Sender<u64>,
     clock_skew_secs: Arc<AtomicI64>,
     mode: RwLock<TtsExecutionMode>,
@@ -392,6 +403,7 @@ impl EdgeTtsClient {
         initial_mode: TtsExecutionMode,
         audio: Arc<AudioPlayer>,
         latest_utterance_id: Arc<AtomicU64>,
+        active_synthesis_id: Arc<AtomicU64>,
         utterance_watch_tx: watch::Sender<u64>,
         timing_tx: Option<mpsc::Sender<SpeechTimingReport>>,
     ) -> Self {
@@ -413,6 +425,7 @@ impl EdgeTtsClient {
         Self {
             audio,
             latest_utterance_id,
+            active_synthesis_id,
             utterance_watch_tx,
             clock_skew_secs: Arc::new(AtomicI64::new(0)),
             mode: RwLock::new(effective_mode),
@@ -458,12 +471,15 @@ impl EdgeTtsClient {
 
         let audio = Arc::clone(&self.audio);
         let latest_id = Arc::clone(&self.latest_utterance_id);
+        let active_synth = Arc::clone(&self.active_synthesis_id);
+        active_synth.store(utterance_id, Ordering::Release);
         let clock_skew = Arc::clone(&self.clock_skew_secs);
         let state = Arc::clone(&self.state);
         let timing_tx = self.timing_tx.clone();
         let mut watch_rx = self.utterance_watch_tx.subscribe();
 
         tokio::spawn(async move {
+            let _synth_guard = ActiveSynthesisGuard(active_synth, utterance_id);
             let t0 = Instant::now();
             let mut first_audio_ms: Option<u64> = None;
 

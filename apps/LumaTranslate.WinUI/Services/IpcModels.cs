@@ -189,6 +189,9 @@ public sealed class AppSettingsDto
     [JsonPropertyName("tts_execution_mode")]
     public string TtsExecutionMode { get; set; } = "edge_hoaimy";
 
+    [JsonPropertyName("tts_overlap_policy")]
+    public string TtsOverlapPolicy { get; set; } = "skip_to_latest";
+
     [JsonPropertyName("audio_output_device")]
     public string? AudioOutputDevice { get; set; }
 
