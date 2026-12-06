@@ -181,13 +181,26 @@ public sealed partial class SetupWizardPage : Page
         SetupAudioTestStatusText.Text = "Đang phát thử giọng đọc tiếng Việt...";
         try
         {
-            var (_, msgVi) = await ViewModel.TestTtsPlaybackAsync(
+            var (ok, msgVi) = await ViewModel.TestTtsPlaybackAsync(
                 sampleText: "Xin chào! Âm thanh của LumaTranslate đang phát qua thiết bị bạn đã chọn.",
                 deviceOverride: selectedDevice,
                 volumeOverride: vol,
                 modeOverride: testMode,
                 chimeOnly: false);
-            SetupAudioTestStatusText.Text = msgVi;
+            if (!ok)
+            {
+                var (chimeOk, _) = await ViewModel.TestTtsPlaybackAsync(
+                    deviceOverride: selectedDevice,
+                    volumeOverride: vol,
+                    chimeOnly: true);
+                SetupAudioTestStatusText.Text = chimeOk
+                    ? $"Không kết nối được giọng đọc trực tuyến ({msgVi}); đã phát chuông kiểm tra loa thay thế."
+                    : msgVi;
+            }
+            else
+            {
+                SetupAudioTestStatusText.Text = msgVi;
+            }
         }
         finally
         {

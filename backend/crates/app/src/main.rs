@@ -260,12 +260,15 @@ async fn main() -> Result<()> {
                     tokio::time::sleep(Duration::from_millis(1200)).await;
                 }
                 if let Err(err) = tts_for_tts.initialize().await {
-                    tracing::error!("TTS worker startup init failed: {err}");
-                    let _ = ev_for_tts.send(IpcServerMessage::PipelineError {
-                        code: "TTS_INIT_ERROR".into(),
-                        message_vi: format!("Lỗi khởi tạo giọng đọc TTS: {err}"),
-                        detail: Some(err.to_string()),
-                    });
+                    let cur_dev = tts_for_tts.runtime_state().execution_device;
+                    if !cur_dev.starts_with("edge") {
+                        tracing::error!("TTS worker startup init failed: {err}");
+                        let _ = ev_for_tts.send(IpcServerMessage::PipelineError {
+                            code: "TTS_INIT_ERROR".into(),
+                            message_vi: format!("Lỗi khởi tạo giọng đọc TTS: {err}"),
+                            detail: Some(err.to_string()),
+                        });
+                    }
                 }
             }
             let _ = ev_for_tts.send(IpcServerMessage::WorkerStatus {

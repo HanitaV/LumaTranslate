@@ -2,7 +2,7 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <AssemblyName>LumaTranslate</AssemblyName>
-    <Version>0.1.0-alpha.10</Version>
+    <Version>0.1.0-alpha.11</Version>
     <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <RootNamespace>LumaTranslate_WinUI</RootNamespace>

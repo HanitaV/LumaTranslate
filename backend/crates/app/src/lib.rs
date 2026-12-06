@@ -1017,20 +1017,14 @@ impl IpcCommandHandler for PipelineCoordinator {
                 chime_only,
                 ..
             } => {
-                if let Some(ref dev) = device_override {
-                    let normalized = Some(dev.trim().to_string())
-                        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"));
-                    self.tts.set_output_device(normalized);
-                }
-                if let Some(vol) = volume_override {
-                    self.tts.set_volume(vol);
-                }
-                if let Some(mode) = mode_override {
-                    let _ = self.tts.set_execution_mode(mode).await;
-                }
+                let normalized_device = device_override
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"))
+                    .map(ToString::to_string);
 
                 if chime_only == Some(true) {
-                    return match self.tts.play_test_chime(device_override, volume_override) {
+                    return match self.tts.play_test_chime(normalized_device, volume_override) {
                         Ok(()) => IpcServerMessage::Response {
                             request_id: req_id,
                             ok: true,
@@ -1048,12 +1042,19 @@ impl IpcCommandHandler for PipelineCoordinator {
                     };
                 }
 
+                let target_mode =
+                    mode_override.unwrap_or_else(|| self.settings.read().tts_execution_mode);
                 let sample = text
                     .as_deref()
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
-                    .unwrap_or("Xin chào! Thiết bị âm thanh đầu ra của LumaTranslate đang hoạt động tốt.");
-                match self.tts.speak_latest(sample).await {
+                    .unwrap_or("Xin chào! Giọng đọc tiếng Việt của LumaTranslate đang hoạt động rất tốt.");
+
+                match self
+                    .tts
+                    .speak_test_voice(target_mode, sample, normalized_device, volume_override)
+                    .await
+                {
                     Ok(_) => IpcServerMessage::Response {
                         request_id: req_id,
                         ok: true,
@@ -1064,26 +1065,10 @@ impl IpcCommandHandler for PipelineCoordinator {
                         history: None,
                         test_translation_result: None,
                     },
-                    Err(e) => {
-                        // If offline during first-run setup, fall back to built-in pure-Rust chime so speaker testing still works!
-                        if self.tts.play_test_chime(device_override, volume_override).is_ok() {
-                            IpcServerMessage::Response {
-                                request_id: req_id,
-                                ok: true,
-                                error: None,
-                                state: None,
-                                monitors: None,
-                                audio_devices: None,
-                                history: None,
-                                test_translation_result: None,
-                            }
-                        } else {
-                            error_response(
-                                req_id,
-                                format!("Không thể phát giọng đọc thử nghiệm: {e}"),
-                            )
-                        }
-                    }
+                    Err(e) => error_response(
+                        req_id,
+                        format!("Không thể phát giọng đọc thử nghiệm ({}): {e}", target_mode.as_str()),
+                    ),
                 }
             }
             IpcRequest::QueryHistory {

@@ -58,6 +58,24 @@ pub trait SpeechSynthesizer: Send + Sync {
     ) -> Result<(), TtsClientError> {
         Ok(())
     }
+    async fn speak_test_voice(
+        &self,
+        mode: TtsExecutionMode,
+        vietnamese_text: &str,
+        device_override: Option<String>,
+        volume_override: Option<f32>,
+    ) -> Result<u64, TtsClientError> {
+        if let Some(dev) = device_override {
+            let normalized = Some(dev.trim().to_string())
+                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"));
+            self.set_output_device(normalized);
+        }
+        if let Some(vol) = volume_override {
+            self.set_volume(vol);
+        }
+        self.set_execution_mode(mode).await?;
+        self.speak_latest(vietnamese_text).await
+    }
     fn runtime_state(&self) -> WorkerRuntimeState;
     async fn shutdown(&self);
 }
@@ -122,17 +140,22 @@ impl SupervisedTtsClient {
     }
 
     /// Gracefully stop and kill the Python TTS worker without shutting down the shared `AudioPlayer`.
+    /// Kills `child_proc` FIRST so any in-progress 180-second `read_worker_frame` initialization
+    /// breaks immediately on pipe EOF instead of deadlocking `stdin_tx.lock()`!
     pub async fn suspend_worker(&self) {
         self.stop_all().await;
-        let mut guard = self.stdin_tx.lock().await;
-        if let Some(mut stdin) = guard.take() {
-            let req = serde_json::json!({
-                "cmd": "shutdown",
-                "request_id": self.next_request_id.fetch_add(1, Ordering::Relaxed),
-            });
-            let _ = write_worker_frame(&mut stdin, &req, &[]).await;
-        }
         self.kill_existing_child().await;
+        if let Ok(mut guard) =
+            tokio::time::timeout(Duration::from_millis(250), self.stdin_tx.lock()).await
+        {
+            if let Some(mut stdin) = guard.take() {
+                let req = serde_json::json!({
+                    "cmd": "shutdown",
+                    "request_id": self.next_request_id.fetch_add(1, Ordering::Relaxed),
+                });
+                let _ = write_worker_frame(&mut stdin, &req, &[]).await;
+            }
+        }
         self.state.write().ready = false;
     }
 
@@ -287,6 +310,10 @@ impl SupervisedTtsClient {
             });
         }
 
+        // Store `child` immediately so `suspend_worker` / `kill_existing_child` can abort a stuck
+        // initialization (e.g. offline HuggingFace DNS retries) in <5ms without waiting 180s!
+        *self.child_proc.lock().await = Some(child);
+
         let init_req = serde_json::json!({
             "cmd": "init",
             "request_id": self.next_request_id.fetch_add(1, Ordering::Relaxed),
@@ -296,17 +323,28 @@ impl SupervisedTtsClient {
             "min_free_vram_mb": cfg.min_free_vram_mb,
         });
 
-        write_worker_frame(&mut stdin, &init_req, &[])
-            .await
-            .map_err(|e| TtsClientError::Ipc(e.to_string()))?;
+        if let Err(e) = write_worker_frame(&mut stdin, &init_req, &[]).await {
+            self.kill_existing_child().await;
+            return Err(TtsClientError::Ipc(e.to_string()));
+        }
 
-        let (resp, _) = tokio::time::timeout(
-            Duration::from_secs(180),
+        let init_read = tokio::time::timeout(
+            Duration::from_secs(45),
             read_worker_frame(&mut stdout),
         )
-        .await
-        .map_err(|_| TtsClientError::Ipc("TTS worker initialization timed out".into()))?
-        .map_err(|e| TtsClientError::Ipc(e.to_string()))?;
+        .await;
+
+        let (resp, _) = match init_read {
+            Ok(Ok(pair)) => pair,
+            Ok(Err(e)) => {
+                self.kill_existing_child().await;
+                return Err(TtsClientError::Ipc(e.to_string()));
+            }
+            Err(_) => {
+                self.kill_existing_child().await;
+                return Err(TtsClientError::Ipc("TTS worker initialization timed out".into()));
+            }
+        };
 
         if resp.get("ok").and_then(|v| v.as_bool()) != Some(true) {
             let err = resp
@@ -314,7 +352,7 @@ impl SupervisedTtsClient {
                 .and_then(|v| v.as_str())
                 .unwrap_or("TTS init failed")
                 .to_string();
-            let _ = child.kill().await;
+            self.kill_existing_child().await;
             let mut st = self.state.write();
             st.ready = false;
             st.execution_device = "error".to_string();
@@ -339,8 +377,6 @@ impl SupervisedTtsClient {
             }
             st.last_error = None;
         }
-
-        *self.child_proc.lock().await = Some(child);
 
         // Spawn asynchronous stdout reader streaming chunks directly to AudioPlayer
         let audio = Arc::clone(&self.audio);
@@ -567,7 +603,7 @@ pub struct HybridTtsClient {
     active_synthesis_id: Arc<AtomicU64>,
     utterance_watch_tx: watch::Sender<u64>,
     edge: EdgeTtsClient,
-    local: SupervisedTtsClient,
+    local: Arc<SupervisedTtsClient>,
 }
 
 impl HybridTtsClient {
@@ -592,13 +628,13 @@ impl HybridTtsClient {
         if initial_mode.is_edge_online() {
             adjusted_local_cfg.execution_mode = TtsExecutionMode::Auto;
         }
-        let local = SupervisedTtsClient::with_shared_utterance(
+        let local = Arc::new(SupervisedTtsClient::with_shared_utterance(
             adjusted_local_cfg,
             Arc::clone(&audio),
             Arc::clone(&latest_utterance_id),
             Arc::clone(&active_synthesis_id),
             timing_tx,
-        );
+        ));
         Self {
             mode: RwLock::new(initial_mode),
             audio,
@@ -668,11 +704,49 @@ impl SpeechSynthesizer for HybridTtsClient {
         if mode.is_edge_online() {
             self.edge.set_mode(mode);
             if !prev.is_edge_online() {
-                self.local.suspend_worker().await;
+                let local_bg = Arc::clone(&self.local);
+                tokio::spawn(async move {
+                    local_bg.suspend_worker().await;
+                });
             }
             Ok(())
         } else {
             self.local.set_execution_mode_and_init(mode).await
+        }
+    }
+
+    async fn speak_test_voice(
+        &self,
+        mode: TtsExecutionMode,
+        vietnamese_text: &str,
+        device_override: Option<String>,
+        volume_override: Option<f32>,
+    ) -> Result<u64, TtsClientError> {
+        let cleaned = vietnamese_text.trim();
+        if cleaned.is_empty() {
+            return Ok(0);
+        }
+
+        // Cancel any active subtitle speech before starting the explicit voice test
+        let new_floor = self.latest_utterance_id.fetch_add(1, Ordering::AcqRel) + 1;
+        let _ = self.utterance_watch_tx.send(new_floor);
+        self.active_synthesis_id.store(0, Ordering::Release);
+
+        if mode.is_edge_online() {
+            self.edge
+                .speak_test_direct(mode, cleaned, device_override, volume_override)
+                .await
+        } else {
+            if let Some(dev) = device_override {
+                let normalized = Some(dev.trim().to_string())
+                    .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"));
+                self.audio.set_output_device(normalized);
+            }
+            if let Some(vol) = volume_override {
+                self.audio.set_volume(vol);
+            }
+            self.set_execution_mode(mode).await?;
+            self.local.speak_utterance_with_id(new_floor, cleaned).await
         }
     }
 

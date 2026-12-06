@@ -350,12 +350,12 @@ public sealed partial class SettingsPage : Page
             : "Đang tổng hợp và phát giọng đọc tiếng Việt (lần đầu có thể mất ~20 giây để nạp mô hình)...";
         try
         {
-            var (_, msgVi) = await ViewModel.TestTtsPlaybackAsync(
+            var (ok, msgVi) = await ViewModel.TestTtsPlaybackAsync(
                 deviceOverride: selectedDevice,
                 volumeOverride: vol,
                 modeOverride: selectedMode,
                 chimeOnly: false);
-            TestTtsResultText.Text = msgVi;
+            TestTtsResultText.Text = ok ? msgVi : $"❌ {msgVi}";
         }
         finally
         {

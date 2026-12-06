@@ -6,11 +6,29 @@ import gc
 import inspect
 import os
 import re
+import socket
 import threading
 import time
 from typing import Any, Iterator
 
 import numpy as np
+
+
+def _configure_hf_offline_if_cached_or_unreachable(hf_home: str) -> None:
+    """Avoid 3-minute HuggingFace HEAD retry storms when models are cached or huggingface.co DNS is blocked."""
+    hub_dir = os.path.join(hf_home, "hub", "models--pnnbao-ump--VieNeu-TTS-v3-Turbo", "snapshots")
+    has_cached_snapshot = os.path.isdir(hub_dir) and bool(os.listdir(hub_dir))
+    if has_cached_snapshot:
+        os.environ.setdefault("HF_HUB_OFFLINE", "1")
+        os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
+        return
+
+    try:
+        with socket.create_connection(("huggingface.co", 443), timeout=1.5):
+            pass
+    except OSError:
+        os.environ.setdefault("HF_HUB_OFFLINE", "1")
+        os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
 
 
 def sanitize_tts_text(raw: str) -> str:
@@ -66,7 +84,9 @@ class VieNeuTtsEngine:
     ) -> None:
         if models_dir:
             os.makedirs(models_dir, exist_ok=True)
-            os.environ["HF_HOME"] = os.path.join(models_dir, "hf")
+            hf_home = os.path.join(models_dir, "hf")
+            os.environ["HF_HOME"] = hf_home
+            _configure_hf_offline_if_cached_or_unreachable(hf_home)
 
         self._execution_mode = execution_mode.strip().lower()
         self._voice = voice or self.DEFAULT_VOICE

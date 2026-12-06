@@ -86,7 +86,17 @@ pub fn synthesize_pleasant_test_chime(sample_rate: u32) -> Vec<f32> {
     pcm
 }
 
-fn open_output_stream_by_name(device_id: Option<&str>) -> Option<(OutputStream, OutputStreamHandle)> {
+fn current_default_output_device_name() -> Option<String> {
+    rodio::cpal::default_host()
+        .default_output_device()
+        .and_then(|d| d.name().ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn open_output_stream_by_name(
+    device_id: Option<&str>,
+) -> Option<(OutputStream, OutputStreamHandle, Option<String>)> {
     let requested = device_id
         .map(str::trim)
         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"));
@@ -99,8 +109,9 @@ fn open_output_stream_by_name(device_id: Option<&str>) -> Option<(OutputStream, 
                     .map(|n| n.trim().eq_ignore_ascii_case(target_name))
                     .unwrap_or(false)
             }) {
-                if let Ok(pair) = OutputStream::try_from_device(&matched) {
-                    return Some(pair);
+                let resolved_name = matched.name().ok().map(|s| s.trim().to_string());
+                if let Ok((stream, handle)) = OutputStream::try_from_device(&matched) {
+                    return Some((stream, handle, resolved_name));
                 }
             }
         }
@@ -110,7 +121,10 @@ fn open_output_stream_by_name(device_id: Option<&str>) -> Option<(OutputStream, 
         );
     }
 
-    OutputStream::try_default().ok()
+    let def_name = current_default_output_device_name();
+    OutputStream::try_default()
+        .ok()
+        .map(|(stream, handle)| (stream, handle, def_name))
 }
 
 /// Decode an in-memory MP3 buffer into `(sample_rate, channels, f32_samples)` using pure-Rust `rodio`/`symphonia`.
@@ -148,6 +162,14 @@ enum AudioCmd {
         volume: f32,
         reply: mpsc::SyncSender<Result<(), String>>,
     },
+    PlayTestSamples {
+        device_override: Option<String>,
+        volume: f32,
+        sample_rate: u32,
+        channels: u16,
+        samples: Vec<f32>,
+        reply: mpsc::SyncSender<Result<(), String>>,
+    },
     SetOutputDevice(Option<String>),
     SetVolume(f32),
     StopCurrent,
@@ -178,9 +200,14 @@ impl AudioPlayer {
         thread::Builder::new()
             .name("luma-wasapi-audio".to_string())
             .spawn(move || {
-                let mut active_device_name: Option<String> = start_dev;
+                let mut active_device_name: Option<String> = start_dev
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"));
+                let mut opened = open_output_stream_by_name(active_device_name.as_deref());
+                let mut opened_device_label: Option<String> =
+                    opened.as_ref().and_then(|(_, _, lbl)| lbl.clone());
                 let mut stream_pair: Option<(OutputStream, OutputStreamHandle)> =
-                    open_output_stream_by_name(active_device_name.as_deref());
+                    opened.take().map(|(s, h, _)| (s, h));
                 let _ = init_tx.send(stream_pair.is_some());
 
                 let mut current_sink: Option<Sink> = None;
@@ -242,21 +269,37 @@ impl AudioPlayer {
                             sink_has_samples = false;
                             utterance_started_at = Some(Instant::now());
                             current_volume = volume.clamp(0.0, 1.5);
-                            if stream_pair.is_none() {
-                                stream_pair = open_output_stream_by_name(active_device_name.as_deref());
-                            }
-                            if let Some((_, ref handle)) = stream_pair {
-                                if let Ok(sink) = Sink::try_new(handle) {
-                                    sink.set_volume(current_volume);
-                                    current_sink = Some(sink);
+
+                            let default_switched = active_device_name.is_none()
+                                && current_default_output_device_name() != opened_device_label;
+                            if stream_pair.is_none() || default_switched {
+                                if let Some((s, h, lbl)) =
+                                    open_output_stream_by_name(active_device_name.as_deref())
+                                {
+                                    opened_device_label = lbl;
+                                    stream_pair = Some((s, h));
                                 } else {
-                                    let _ = playing_thread_ref.compare_exchange(
-                                        utterance_id,
-                                        0,
-                                        Ordering::AcqRel,
-                                        Ordering::Acquire,
-                                    );
+                                    stream_pair = None;
                                 }
+                            }
+
+                            let mut created_sink = stream_pair
+                                .as_ref()
+                                .and_then(|(_, handle)| Sink::try_new(handle).ok());
+                            if created_sink.is_none() {
+                                // Recover from invalidated WASAPI session (e.g. FxSound / USB headset reconnect)
+                                if let Some((s, h, lbl)) =
+                                    open_output_stream_by_name(active_device_name.as_deref())
+                                {
+                                    created_sink = Sink::try_new(&h).ok();
+                                    opened_device_label = lbl;
+                                    stream_pair = Some((s, h));
+                                }
+                            }
+
+                            if let Some(sink) = created_sink {
+                                sink.set_volume(current_volume);
+                                current_sink = Some(sink);
                             } else {
                                 let _ = playing_thread_ref.compare_exchange(
                                     utterance_id,
@@ -305,27 +348,91 @@ impl AudioPlayer {
                             sink_has_samples = false;
                             utterance_started_at = None;
                             playing_thread_ref.store(0, Ordering::Release);
-                            let target_dev = device_override.or_else(|| active_device_name.clone());
-                            if target_dev != active_device_name || stream_pair.is_none() {
+                            let target_dev = device_override
+                                .map(|s| s.trim().to_string())
+                                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"))
+                                .or_else(|| active_device_name.clone());
+                            // Always refresh WASAPI output stream during explicit speaker test so device switches take effect immediately
+                            stream_pair = None;
+                            if let Some((s, h, lbl)) =
+                                open_output_stream_by_name(target_dev.as_deref())
+                            {
                                 active_device_name = target_dev;
-                                stream_pair = open_output_stream_by_name(active_device_name.as_deref());
-                            }
-                            if let Some((_, ref handle)) = stream_pair {
-                                match Sink::try_new(handle) {
+                                opened_device_label = lbl;
+                                match Sink::try_new(&h) {
                                     Ok(sink) => {
                                         sink.set_volume(volume.clamp(0.05, 1.5));
                                         let chime = synthesize_pleasant_test_chime(48000);
                                         sink.append(SamplesBuffer::new(1, 48000, chime));
                                         current_sink = Some(sink);
+                                        stream_pair = Some((s, h));
                                         sink_has_samples = true;
                                         let _ = reply.send(Ok(()));
                                     }
                                     Err(e) => {
-                                        let _ = reply.send(Err(format!("Không thể tạo luồng phát âm thanh: {e}")));
+                                        stream_pair = Some((s, h));
+                                        let _ = reply.send(Err(format!(
+                                            "Không thể tạo luồng phát âm thanh: {e}"
+                                        )));
                                     }
                                 }
                             } else {
-                                let _ = reply.send(Err("Không tìm thấy thiết bị loa/tai nghe khả dụng trên Windows.".into()));
+                                let _ = reply.send(Err(
+                                    "Không tìm thấy thiết bị loa/tai nghe khả dụng trên Windows."
+                                        .into(),
+                                ));
+                            }
+                        }
+                        AudioCmd::PlayTestSamples {
+                            device_override,
+                            volume,
+                            sample_rate,
+                            channels,
+                            samples,
+                            reply,
+                        } => {
+                            if let Some(old_sink) = current_sink.take() {
+                                old_sink.stop();
+                            }
+                            sink_has_samples = false;
+                            utterance_started_at = None;
+                            playing_thread_ref.store(0, Ordering::Release);
+                            let target_dev = device_override
+                                .map(|s| s.trim().to_string())
+                                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"))
+                                .or_else(|| active_device_name.clone());
+
+                            stream_pair = None;
+                            if let Some((s, h, lbl)) =
+                                open_output_stream_by_name(target_dev.as_deref())
+                            {
+                                active_device_name = target_dev;
+                                opened_device_label = lbl;
+                                match Sink::try_new(&h) {
+                                    Ok(sink) => {
+                                        sink.set_volume(volume.clamp(0.05, 1.5));
+                                        sink.append(SamplesBuffer::new(
+                                            channels.max(1),
+                                            sample_rate.max(8000),
+                                            samples,
+                                        ));
+                                        current_sink = Some(sink);
+                                        stream_pair = Some((s, h));
+                                        sink_has_samples = true;
+                                        let _ = reply.send(Ok(()));
+                                    }
+                                    Err(e) => {
+                                        stream_pair = Some((s, h));
+                                        let _ = reply.send(Err(format!(
+                                            "Không thể phát giọng đọc ra thiết bị âm thanh: {e}"
+                                        )));
+                                    }
+                                }
+                            } else {
+                                let _ = reply.send(Err(
+                                    "Không tìm thấy thiết bị loa/tai nghe khả dụng trên Windows."
+                                        .into(),
+                                ));
                             }
                         }
                         AudioCmd::SetOutputDevice(new_dev) => {
@@ -340,7 +447,14 @@ impl AudioPlayer {
                                 utterance_started_at = None;
                                 playing_thread_ref.store(0, Ordering::Release);
                                 active_device_name = normalized;
-                                stream_pair = open_output_stream_by_name(active_device_name.as_deref());
+                                if let Some((s, h, lbl)) =
+                                    open_output_stream_by_name(active_device_name.as_deref())
+                                {
+                                    opened_device_label = lbl;
+                                    stream_pair = Some((s, h));
+                                } else {
+                                    stream_pair = None;
+                                }
                             }
                         }
                         AudioCmd::SetVolume(vol) => {
@@ -409,6 +523,34 @@ impl AudioPlayer {
             .send(AudioCmd::PlayTestChime {
                 device_override,
                 volume: vol,
+                reply: reply_tx,
+            })
+            .map_err(|_| "Luồng âm thanh nền không phản hồi.".to_string())?;
+        reply_rx
+            .recv()
+            .map_err(|_| "Không nhận được phản hồi từ luồng âm thanh.".to_string())?
+    }
+
+    pub fn play_test_samples(
+        &self,
+        device_override: Option<String>,
+        volume_override: Option<f32>,
+        sample_rate: u32,
+        channels: u16,
+        samples: Vec<f32>,
+    ) -> Result<(), String> {
+        if samples.is_empty() {
+            return Err("Dữ liệu âm thanh thử nghiệm trống.".to_string());
+        }
+        let vol = volume_override.unwrap_or_else(|| *self.volume.lock());
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        self.tx
+            .send(AudioCmd::PlayTestSamples {
+                device_override,
+                volume: vol,
+                sample_rate,
+                channels,
+                samples,
                 reply: reply_tx,
             })
             .map_err(|_| "Luồng âm thanh nền không phản hồi.".to_string())?;

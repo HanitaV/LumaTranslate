@@ -23,13 +23,15 @@ public sealed class BackendProcessManager : IDisposable
             return true;
         }
 
+        ResolvedEnvironmentPaths env = EnvironmentBootstrapService.InspectEnvironment();
         string shortPipeName = PipeName.Replace(@"\\.\pipe\", string.Empty, StringComparison.OrdinalIgnoreCase);
         if (Directory.GetFiles(@"\\.\pipe\", shortPipeName).Length > 0)
         {
+            _launchedOcrPython ??= env.OcrPythonExe;
+            _launchedTtsPython ??= env.TtsPythonExe;
             return true;
         }
 
-        ResolvedEnvironmentPaths env = EnvironmentBootstrapService.InspectEnvironment();
         if (string.IsNullOrWhiteSpace(env.BackendExePath))
         {
             return false;
@@ -80,10 +82,12 @@ public sealed class BackendProcessManager : IDisposable
         }
 
         ResolvedEnvironmentPaths env = EnvironmentBootstrapService.InspectEnvironment();
+        string shortPipeName = PipeName.Replace(@"\\.\pipe\", string.Empty, StringComparison.OrdinalIgnoreCase);
+        bool pipePresent = Directory.GetFiles(@"\\.\pipe\", shortPipeName).Length > 0;
         bool changed = !string.Equals(_launchedOcrPython ?? string.Empty, env.OcrPythonExe ?? string.Empty, StringComparison.OrdinalIgnoreCase)
             || !string.Equals(_launchedTtsPython ?? string.Empty, env.TtsPythonExe ?? string.Empty, StringComparison.OrdinalIgnoreCase);
 
-        if (!changed && _backendProcess is { HasExited: false })
+        if (!changed && (_backendProcess is { HasExited: false } || pipePresent))
         {
             return;
         }
@@ -104,7 +108,7 @@ public sealed class BackendProcessManager : IDisposable
             {
                 if (!proc.HasExited)
                 {
-                    using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(1200));
+                    using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(1500));
                     try
                     {
                         await proc.WaitForExitAsync(cts.Token).ConfigureAwait(false);
@@ -124,7 +128,15 @@ public sealed class BackendProcessManager : IDisposable
             }
         }
 
-        await Task.Delay(180).ConfigureAwait(false);
+        // Wait until the previous backend fully releases the Named Pipe before spawning the new one!
+        for (int waitIdx = 0; waitIdx < 25; waitIdx++)
+        {
+            if (Directory.GetFiles(@"\\.\pipe\", shortPipeName).Length == 0)
+            {
+                break;
+            }
+            await Task.Delay(100).ConfigureAwait(false);
+        }
         EnsureBackendRunning();
     }
 

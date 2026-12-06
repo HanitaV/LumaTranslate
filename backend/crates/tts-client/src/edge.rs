@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch};
-use tokio_tungstenite::connect_async;
+use tokio_tungstenite::client_async_tls_with_config;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
@@ -377,6 +377,53 @@ fn extract_header_value<'a>(header_text: &'a str, key: &str) -> Option<&'a str> 
     None
 }
 
+async fn connect_edge_ws(
+    req: tokio_tungstenite::tungstenite::handshake::client::Request,
+) -> Result<
+    (
+        tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+        tokio_tungstenite::tungstenite::handshake::client::Response,
+    ),
+    WsError,
+> {
+    let mut addrs: Vec<std::net::SocketAddr> =
+        tokio::net::lookup_host(("speech.platform.bing.com", 443))
+            .await
+            .map_err(WsError::Io)?
+            .collect();
+    // Prefer IPv4 first so broken ISP IPv6 routes never add a 4-5s TCP SYN blackhole delay!
+    addrs.sort_by_key(|a| if a.is_ipv4() { 0u8 } else { 1u8 });
+
+    let mut last_io_err = None;
+    for addr in addrs {
+        match tokio::time::timeout(
+            Duration::from_millis(1800),
+            tokio::net::TcpStream::connect(addr),
+        )
+        .await
+        {
+            Ok(Ok(stream)) => {
+                let _ = stream.set_nodelay(true);
+                return client_async_tls_with_config(req, stream, None, None).await;
+            }
+            Ok(Err(e)) => last_io_err = Some(e),
+            Err(_) => {
+                last_io_err = Some(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "Edge TTS TCP connect timed out",
+                ));
+            }
+        }
+    }
+
+    Err(WsError::Io(last_io_err.unwrap_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "No DNS addresses resolved for speech.platform.bing.com",
+        )
+    })))
+}
+
 struct ActiveSynthesisGuard(Arc<AtomicU64>, u64);
 
 impl Drop for ActiveSynthesisGuard {
@@ -451,6 +498,60 @@ impl EdgeTtsClient {
 
     pub fn runtime_state(&self) -> WorkerRuntimeState {
         self.state.read().clone()
+    }
+
+    /// Synchronously synthesize a test sentence via Microsoft Edge TTS, decode MP3 -> `f32` PCM,
+    /// and start playback on the requested WASAPI output device without racing with `utterance_id`
+    /// cancellations from concurrent settings saves.
+    pub async fn speak_test_direct(
+        &self,
+        mode: TtsExecutionMode,
+        text: &str,
+        device_override: Option<String>,
+        volume_override: Option<f32>,
+    ) -> Result<u64, TtsClientError> {
+        let segments = split_text_segments(text);
+        if segments.is_empty() {
+            return Ok(0);
+        }
+
+        let voice = mode
+            .edge_voice_name()
+            .or_else(|| self.mode.read().edge_voice_name())
+            .unwrap_or("vi-VN-HoaiMyNeural")
+            .to_string();
+
+        let t0 = Instant::now();
+        let mut combined_samples: Vec<f32> = Vec::new();
+        let mut out_sr = 24000u32;
+        let mut out_ch = 1u16;
+
+        for segment in segments {
+            let mp3_bytes = match Self::synthesize_segment_mp3(&voice, &segment, &self.clock_skew_secs).await {
+                Ok(b) => b,
+                Err(err) => {
+                    self.state.write().last_error = Some(err.to_string());
+                    return Err(err);
+                }
+            };
+
+            let decoded = tokio::task::spawn_blocking(move || decode_mp3_to_f32(mp3_bytes))
+                .await
+                .map_err(|e| TtsClientError::WorkerError(format!("Edge TTS decode task failed: {e}")))?
+                .map_err(|e| TtsClientError::WorkerError(e.to_string()))?;
+
+            out_sr = decoded.0;
+            out_ch = decoded.1;
+            combined_samples.extend(decoded.2);
+        }
+
+        let elapsed_ms = t0.elapsed().as_millis().max(1) as u64;
+        self.audio
+            .play_test_samples(device_override, volume_override, out_sr, out_ch, combined_samples)
+            .map_err(TtsClientError::WorkerError)?;
+
+        self.state.write().last_error = None;
+        Ok(elapsed_ms)
     }
 
     pub fn speak_utterance(&self, utterance_id: u64, text: &str) -> Result<u64, TtsClientError> {
@@ -619,7 +720,7 @@ impl EdgeTtsClient {
                 HeaderValue::from_str(&format!("muid={muid};")).expect("valid cookie"),
             );
 
-            match connect_async(req).await {
+            match connect_edge_ws(req).await {
                 Ok((mut ws, _)) => {
                     let ts = js_utc_timestamp();
                     let config_msg = format!(

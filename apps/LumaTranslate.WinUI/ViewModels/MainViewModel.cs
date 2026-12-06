@@ -399,6 +399,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
             else
             {
                 MonitoringStatusText = "Đang kết nối tiến trình nền...";
+                if (!_shutdownCompleted)
+                {
+                    _ = Task.Run(() => _processManager.EnsureBackendRunning());
+                }
             }
         });
 
@@ -1087,6 +1091,15 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         try
         {
+            if (!_ipcClient.IsConnected && !_shutdownCompleted)
+            {
+                _processManager.EnsureBackendRunning();
+                for (int i = 0; i < 20 && !_ipcClient.IsConnected; i++)
+                {
+                    await Task.Delay(100);
+                }
+            }
+
             string? wireDevice = deviceOverride is null
                 ? null
                 : (string.IsNullOrWhiteSpace(deviceOverride) ? "default" : deviceOverride);
@@ -1104,8 +1117,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
                     ? "thiết bị mặc định của Windows"
                     : deviceOverride;
                 return chimeOnly
-                    ? (true, $"Đang phát âm báo kiểm tra ra: {targetLabel}.")
-                    : (true, $"Đang phát giọng đọc tiếng Việt thử nghiệm ra: {targetLabel}.");
+                    ? (true, $"✓ Đang phát âm báo kiểm tra ra: {targetLabel}.")
+                    : (true, $"✓ Đang phát giọng đọc tiếng Việt ra: {targetLabel}.");
             }
             return (false, resp.Error ?? "Không thể phát âm thanh thử nghiệm.");
         }
