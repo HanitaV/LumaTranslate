@@ -832,6 +832,10 @@ impl CloudTranslationManager {
     pub fn new(store: Arc<LumaStore>) -> Self {
         let http_client = Client::builder()
             .timeout(DEFAULT_HTTP_TIMEOUT)
+            .tcp_nodelay(true)
+            .tcp_keepalive(Duration::from_secs(30))
+            .pool_idle_timeout(Duration::from_secs(300))
+            .pool_max_idle_per_host(6)
             .user_agent("LumaTranslate/0.1")
             .build()
             .expect("Failed to construct reqwest Client");
@@ -842,6 +846,29 @@ impl CloudTranslationManager {
             inflight: Mutex::new(HashMap::new()),
             custom_providers: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Pre-establish DNS + TCP + TLS connection to the active translation endpoint so the
+    /// very first subtitle translates in ~60-90ms instead of paying a ~400ms cold TLS handshake.
+    pub async fn warm_connection(&self, active_provider: TranslationProviderKind) {
+        if !self.custom_providers.lock().is_empty() {
+            return;
+        }
+        let warm_url = match active_provider {
+            TranslationProviderKind::Edge => "https://edge.microsoft.com/translate/auth",
+            TranslationProviderKind::MyMemory => "https://api.mymemory.translated.net/",
+            TranslationProviderKind::Azure => "https://api.cognitive.microsofttranslator.com/",
+            TranslationProviderKind::Google => "https://translation.googleapis.com/",
+        };
+        let client = self.http_client.clone();
+        let _ = tokio::time::timeout(
+            Duration::from_millis(2500),
+            client
+                .head(warm_url)
+                .header("User-Agent", EDGE_TRANSLATE_USER_AGENT)
+                .send(),
+        )
+        .await;
     }
 
     /// Inject mock or test provider implementations for deterministic offline integration tests.

@@ -280,6 +280,9 @@ public sealed class BackendIpcClient : IAsyncDisposable
     public Task<IpcServerEnvelope> StopMonitoringAsync(CancellationToken ct = default) =>
         SendRequestAsync(new() { ["cmd"] = "stop_monitoring" }, ct);
 
+    public Task<IpcServerEnvelope> TranslateOnceAsync(CancellationToken ct = default) =>
+        SendRequestAsync(new() { ["cmd"] = "translate_once" }, ct);
+
     public Task<IpcServerEnvelope> UpdateSettingsAsync(AppSettingsDto settings, CancellationToken ct = default) =>
         SendRequestAsync(new() { ["cmd"] = "update_settings", ["settings"] = settings }, ct);
 

@@ -41,7 +41,9 @@ public sealed partial class SetupWizardPage : Page
 
         ResolvedEnvironmentPaths env = EnvironmentBootstrapService.InspectEnvironment();
         EnvironmentStateText.Text = env.MissingReasonVi;
-        SkipToAppBtn.Visibility = env.IsReady ? Visibility.Visible : Visibility.Collapsed;
+        SkipToAppBtn.Content = !string.IsNullOrWhiteSpace(env.OcrPythonExe)
+            ? "Lưu tùy chọn & Mở ứng dụng ngay"
+            : "⚡ Mở ngay chế độ Online (Windows OCR • Không cần tải Python)";
 
         _ = ViewModel.RefreshAudioDevicesAsync();
 
@@ -243,11 +245,15 @@ public sealed partial class SetupWizardPage : Page
         overlay.Theme = overlayTheme;
         overlay.LockedClickThrough = false; // Unlocked on startup so user can immediately drag the Vietsub box!
 
+        var fallbacks = cur.FallbackProviders is { Count: > 0 }
+            ? new List<string>(cur.FallbackProviders)
+            : new List<string> { "edge", "mymemory" };
+
         var updated = new AppSettingsDto
         {
             MonitoringIntervalMs = cur.MonitoringIntervalMs,
             ActiveProvider = providerId,
-            FallbackProviders = cur.FallbackProviders,
+            FallbackProviders = fallbacks,
             CloudConsentGranted = true,
             Credentials = cur.Credentials,
             TtsEnabled = cur.TtsEnabled,
@@ -258,6 +264,10 @@ public sealed partial class SetupWizardPage : Page
             Overlay = overlay,
         };
 
+        for (int attempt = 0; attempt < 25 && !ViewModel.Ipc.IsConnected; attempt++)
+        {
+            await Task.Delay(100);
+        }
         if (ViewModel.Ipc.IsConnected)
         {
             await ViewModel.SaveSettingsAsync(updated);
@@ -336,7 +346,9 @@ public sealed partial class SetupWizardPage : Page
 
             ResolvedEnvironmentPaths refreshed = EnvironmentBootstrapService.InspectEnvironment();
             EnvironmentStateText.Text = refreshed.MissingReasonVi;
-            SkipToAppBtn.Visibility = refreshed.IsReady ? Visibility.Visible : Visibility.Collapsed;
+            SkipToAppBtn.Content = !string.IsNullOrWhiteSpace(refreshed.OcrPythonExe)
+                ? "Lưu tùy chọn & Mở ứng dụng ngay"
+                : "⚡ Mở ngay chế độ Online (Windows OCR • Không cần tải Python)";
         }
     }
 
@@ -365,6 +377,7 @@ public sealed partial class SetupWizardPage : Page
 
     private async void SkipToAppBtn_Click(object sender, RoutedEventArgs e)
     {
+        EnvironmentBootstrapService.SetOnlineWindowsOcrModeMarker(true);
         await ApplySetupPreferencesToBackendAsync();
         App.MainWindowInstance?.CompleteSetupAndLaunchMainShell();
     }

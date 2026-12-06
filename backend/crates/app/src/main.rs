@@ -3,7 +3,7 @@ use luma_app::{create_default_audio_player, CoordinatorIpcAdapter, PipelineCoord
 use luma_capture::WgcD3d11Capturer;
 use luma_core::IpcServerMessage;
 use luma_ipc::{run_named_pipe_server, DEFAULT_PIPE_NAME};
-use luma_ocr_client::{OcrBackend, OcrWorkerConfig, SupervisedOcrClient};
+use luma_ocr_client::{HybridOcrClient, OcrBackend, OcrWorkerConfig, SupervisedOcrClient};
 use luma_storage::LumaStore;
 use luma_translation::CloudTranslationManager;
 use luma_tts_client::{HybridTtsClient, SpeechSynthesizer, TtsWorkerConfig};
@@ -142,6 +142,9 @@ fn resolve_python_for_worker(
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    #[cfg(windows)]
+    luma_capture::enable_per_monitor_dpi_awareness();
+
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -170,14 +173,15 @@ async fn main() -> Result<()> {
     let ocr_dir = cfg.workers_dir.join("ocr");
     let resolved_ocr_py = resolve_python_for_worker(cfg.ocr_python.as_deref(), "ocr", &ocr_dir);
     let ocr_py_exists = resolved_ocr_py.exists();
-    let ocr_client = Arc::new(SupervisedOcrClient::new(OcrWorkerConfig {
+    let paddle_ocr_client = Arc::new(SupervisedOcrClient::new(OcrWorkerConfig {
         python_exe: resolved_ocr_py,
         worker_script: ocr_dir.join("worker.py"),
         models_dir: cfg.models_dir.join("paddleocr"),
         preferred_device: "cuda".to_string(),
         min_free_vram_mb: 650,
-        request_timeout: Duration::from_secs(15),
+        request_timeout: Duration::from_secs(45),
     }));
+    let ocr_client = Arc::new(HybridOcrClient::new(Arc::clone(&paddle_ocr_client)));
 
     let audio_player = create_default_audio_player(
         saved_settings.tts_volume,
@@ -204,6 +208,13 @@ async fn main() -> Result<()> {
     ));
 
     let translator = Arc::new(CloudTranslationManager::new(Arc::clone(&store)));
+    {
+        let warm_tr = Arc::clone(&translator);
+        let warm_prov = saved_settings.active_provider;
+        tokio::spawn(async move {
+            warm_tr.warm_connection(warm_prov).await;
+        });
+    }
     let (events_tx, _) = broadcast::channel::<IpcServerMessage>(128);
     let root_shutdown = CancellationToken::new();
 
@@ -227,13 +238,8 @@ async fn main() -> Result<()> {
         let ev_for_ocr = events_tx.clone();
         tokio::spawn(async move {
             if ocr_py_exists {
-                if let Err(err) = ocr_for_ocr.initialize().await {
-                    tracing::error!("OCR worker startup init failed: {err}");
-                    let _ = ev_for_ocr.send(IpcServerMessage::PipelineError {
-                        code: "OCR_INIT_ERROR".into(),
-                        message_vi: format!("Lỗi khởi tạo mô hình OCR: {err}"),
-                        detail: Some(err.to_string()),
-                    });
+                if let Err(err) = ocr_for_ocr.initialize_paddle().await {
+                    tracing::error!("OCR worker startup init failed (using Windows OCR fallback): {err}");
                 }
             }
             let _ = ev_for_ocr.send(IpcServerMessage::WorkerStatus {

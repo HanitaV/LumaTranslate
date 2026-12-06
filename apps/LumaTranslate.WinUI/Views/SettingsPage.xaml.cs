@@ -8,7 +8,9 @@ namespace LumaTranslate_WinUI.Views;
 
 public sealed partial class SettingsPage : Page
 {
-    private bool _loadingForm;
+    private bool _loadingForm = true;
+    private CancellationTokenSource? _autoSaveDebounceCts;
+    private bool _hasPendingDebouncedSave;
 
     public MainViewModel ViewModel => App.ViewModel;
 
@@ -37,6 +39,15 @@ public sealed partial class SettingsPage : Page
     private void Page_Unloaded(object sender, RoutedEventArgs e)
     {
         ViewModel.AudioDevicesUpdated -= OnAudioDevicesUpdated;
+        _autoSaveDebounceCts?.Cancel();
+        _autoSaveDebounceCts?.Dispose();
+        _autoSaveDebounceCts = null;
+
+        if (_hasPendingDebouncedSave)
+        {
+            _hasPendingDebouncedSave = false;
+            _ = ViewModel.SaveSettingsAsync(CollectSettingsFromForm());
+        }
     }
 
     private void OnAudioDevicesUpdated()
@@ -73,6 +84,7 @@ public sealed partial class SettingsPage : Page
                 ?? MainViewModel.SupportedLanguages[0];
 
             IntervalNumberBox.Value = s.MonitoringIntervalMs;
+            InstantStabilizationCheckBox.IsChecked = s.InstantStabilization;
             CloudConsentCheckBox.IsChecked = s.CloudConsentGranted;
 
             ProviderCombo.SelectedItem = MainViewModel.SupportedProviders
@@ -115,6 +127,7 @@ public sealed partial class SettingsPage : Page
 
             OverlayBgOpacitySlider.Value = Math.Round(Math.Clamp(s.Overlay.BackgroundOpacity, 0.0, 1.0) * 100.0);
             OverlayShowBorderSwitch.IsOn = s.Overlay.ShowBorder;
+            OverlayShowOriginalSwitch.IsOn = s.Overlay.ShowOriginalText;
             OverlayFontSizeBox.Value = s.Overlay.FontSize;
             OverlayOpacityBox.Value = Math.Round(s.Overlay.Opacity * 100.0);
             OverlayXBox.Value = s.Overlay.X;
@@ -164,6 +177,7 @@ public sealed partial class SettingsPage : Page
             BackgroundOpacity = Math.Clamp(OverlayBgOpacitySlider.Value / 100.0, 0.0, 1.0),
             ShowBorder = OverlayShowBorderSwitch.IsOn,
             TextColor = textColor,
+            ShowOriginalText = OverlayShowOriginalSwitch.IsOn,
         };
     }
 
@@ -183,8 +197,9 @@ public sealed partial class SettingsPage : Page
         return new AppSettingsDto
         {
             MonitoringIntervalMs = double.IsNaN(IntervalNumberBox.Value)
-                ? 200ul
-                : (ulong)Math.Clamp(Math.Round(IntervalNumberBox.Value), 100.0, 2000.0),
+                ? 100ul
+                : (ulong)Math.Clamp(Math.Round(IntervalNumberBox.Value), 50.0, 2000.0),
+            InstantStabilization = InstantStabilizationCheckBox.IsChecked == true,
             ActiveProvider = providerId,
             FallbackProviders = fallbacks,
             CloudConsentGranted = CloudConsentCheckBox.IsChecked == true,
@@ -208,19 +223,85 @@ public sealed partial class SettingsPage : Page
     private static string? NullIfBlank(string? s) =>
         string.IsNullOrWhiteSpace(s) ? null : s.Trim();
 
-    private void PushLiveOverlayPreview()
+    private void PushLiveOverlayPreview(bool immediateSave)
     {
         if (_loadingForm)
         {
             return;
         }
         ViewModel.PreviewOverlaySettings(CollectOverlayFromForm());
+        if (immediateSave)
+        {
+            _ = AutoSaveSettingsQuietlyAsync(showTtsSavedHint: false);
+        }
+        else
+        {
+            ScheduleDebouncedAutoSave(showTtsSavedHint: false);
+        }
     }
 
-    private void OverlayDecoration_Changed(object sender, SelectionChangedEventArgs e) => PushLiveOverlayPreview();
-    private void OverlayBgOpacitySlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e) => PushLiveOverlayPreview();
-    private void OverlayDecorationSwitch_Toggled(object sender, RoutedEventArgs e) => PushLiveOverlayPreview();
-    private void OverlayNumberBox_ValueChanged(NumberBox sender, NumberBoxValueChangedEventArgs args) => PushLiveOverlayPreview();
+    private async Task AutoSaveSettingsQuietlyAsync(bool showTtsSavedHint)
+    {
+        if (_loadingForm)
+        {
+            return;
+        }
+        _hasPendingDebouncedSave = false;
+        if (DefaultLangCombo.SelectedItem is LanguageOption lang)
+        {
+            ViewModel.DefaultNewRegionLanguage = lang.Code;
+        }
+        AppSettingsDto updated = CollectSettingsFromForm();
+        await ViewModel.SaveSettingsAsync(updated);
+        if (showTtsSavedHint && TestTtsResultText is not null)
+        {
+            TestTtsResultText.Text = "✓ Đã tự động lưu tùy chọn giọng đọc & âm thanh cho mọi lần khởi chạy sau.";
+        }
+    }
+
+    private void ScheduleDebouncedAutoSave(bool showTtsSavedHint)
+    {
+        if (_loadingForm)
+        {
+            return;
+        }
+        _hasPendingDebouncedSave = true;
+        _autoSaveDebounceCts?.Cancel();
+        _autoSaveDebounceCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _autoSaveDebounceCts = cts;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(300, cts.Token).ConfigureAwait(false);
+                DispatcherQueue.TryEnqueue(() => _ = AutoSaveSettingsQuietlyAsync(showTtsSavedHint));
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        });
+    }
+
+    private void ProviderCombo_SelectionChanged(object sender, SelectionChangedEventArgs e) =>
+        _ = AutoSaveSettingsQuietlyAsync(showTtsSavedHint: false);
+
+    private void ProviderOrConsent_Changed(object sender, RoutedEventArgs e) =>
+        _ = AutoSaveSettingsQuietlyAsync(showTtsSavedHint: false);
+
+    private void TtsCombo_SelectionChanged(object sender, SelectionChangedEventArgs e) =>
+        _ = AutoSaveSettingsQuietlyAsync(showTtsSavedHint: true);
+
+    private void TtsToggle_Toggled(object sender, RoutedEventArgs e) =>
+        _ = AutoSaveSettingsQuietlyAsync(showTtsSavedHint: true);
+
+    private void TtsVolumeSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e) =>
+        ScheduleDebouncedAutoSave(showTtsSavedHint: true);
+
+    private void OverlayDecoration_Changed(object sender, SelectionChangedEventArgs e) => PushLiveOverlayPreview(immediateSave: true);
+    private void OverlayBgOpacitySlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e) => PushLiveOverlayPreview(immediateSave: false);
+    private void OverlayDecorationSwitch_Toggled(object sender, RoutedEventArgs e) => PushLiveOverlayPreview(immediateSave: true);
+    private void OverlayNumberBox_ValueChanged(NumberBox sender, NumberBoxValueChangedEventArgs args) => PushLiveOverlayPreview(immediateSave: false);
 
     private async void RefreshAudioDevicesBtn_Click(object sender, RoutedEventArgs e)
     {

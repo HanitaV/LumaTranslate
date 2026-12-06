@@ -35,6 +35,9 @@ pub enum IpcRequest {
     StopMonitoring {
         request_id: u64,
     },
+    TranslateOnce {
+        request_id: u64,
+    },
     UpdateSettings {
         request_id: u64,
         settings: AppSettings,
@@ -94,6 +97,7 @@ impl IpcRequest {
             | Self::SetRegionEnabled { request_id, .. }
             | Self::StartMonitoring { request_id }
             | Self::StopMonitoring { request_id }
+            | Self::TranslateOnce { request_id }
             | Self::UpdateSettings { request_id, .. }
             | Self::RegisterOverlayWindow { request_id, .. }
             | Self::TestTranslation { request_id, .. }

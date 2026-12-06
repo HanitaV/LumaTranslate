@@ -86,6 +86,9 @@ impl PipelineCoordinator {
         let loaded_regions = store.load_regions().unwrap_or_default();
         tts.set_volume(loaded_settings.tts_volume);
 
+        let mut initial_stabilizer = OcrStabilizer::new(StabilizerConfig::default());
+        initial_stabilizer.set_instant_mode(loaded_settings.instant_stabilization);
+
         let initial_provider_status = format!(
             "Sẵn sàng ({})",
             loaded_settings.active_provider.display_name()
@@ -110,7 +113,7 @@ impl PipelineCoordinator {
             }),
             monitoring_active: AtomicBool::new(false),
             monitoring_cancel: Mutex::new(None),
-            stabilizer: Mutex::new(OcrStabilizer::new(StabilizerConfig::default())),
+            stabilizer: Mutex::new(initial_stabilizer),
             frame_diff: Mutex::new(FrameDiffDetector::default()),
             region_ocr_sequence: Mutex::new(HashMap::new()),
             latest_stabilized_seq: Mutex::new(HashMap::new()),
@@ -276,6 +279,11 @@ impl PipelineCoordinator {
         *self.monitoring_cancel.lock() = Some(run_token.clone());
 
         let coord = Arc::clone(self);
+        let warm_translator = Arc::clone(&self.translator);
+        let warm_provider = self.settings.read().active_provider;
+        tokio::spawn(async move {
+            warm_translator.warm_connection(warm_provider).await;
+        });
         tokio::spawn(async move {
             coord.monitoring_loop(run_token).await;
         });
@@ -306,7 +314,7 @@ impl PipelineCoordinator {
                 .settings
                 .read()
                 .monitoring_interval_ms
-                .clamp(100, 2000);
+                .clamp(50, 2000);
 
             let enabled_regions: Vec<CaptureRegion> = self
                 .regions
@@ -396,16 +404,86 @@ impl PipelineCoordinator {
                 let cancel_ocr = cancel.clone();
                 tokio::spawn(async move {
                     coord_ocr
-                        .process_region_frame(region, raw_seq, frame, cancel_ocr)
+                        .process_region_frame(region, raw_seq, frame, cancel_ocr, false)
                         .await;
                 });
             }
 
+            // Fast confirmation tick: when a subtitle candidate was just detected on Frame #1,
+            // re-verify after 45ms instead of waiting a full 100-200ms cycle!
+            let sleep_ms = if self.stabilizer.lock().has_any_pending_candidate() {
+                interval_ms.min(45)
+            } else {
+                interval_ms
+            };
+
             tokio::select! {
                 _ = cancel.cancelled() => break,
-                _ = tokio::time::sleep(Duration::from_millis(interval_ms)) => {}
+                _ = tokio::time::sleep(Duration::from_millis(sleep_ms)) => {}
             }
         }
+    }
+
+    pub async fn translate_once(self: &Arc<Self>) -> Result<(), String> {
+        let enabled_regions: Vec<CaptureRegion> = self
+            .regions
+            .read()
+            .iter()
+            .filter(|r| r.enabled)
+            .cloned()
+            .collect();
+
+        if enabled_regions.is_empty() {
+            return Err("Chưa có khu vực đọc nào được bật. Hãy nhấn 'Chọn vùng đọc' hoặc mở 'Editor Mode' trước.".into());
+        }
+        if !self.settings.read().cloud_consent_granted {
+            return Err("Vui lòng bật xác nhận quyền riêng tư dịch trực tuyến trước khi dịch.".into());
+        }
+
+        let one_shot_cancel = self.root_shutdown.child_token();
+        let mut tasks = Vec::with_capacity(enabled_regions.len());
+
+        for region in enabled_regions {
+            let capturer = Arc::clone(&self.capturer);
+            let coord_clone = Arc::clone(self);
+            let cancel_clone = one_shot_cancel.clone();
+            tasks.push(tokio::spawn(async move {
+                let reg_for_cap = region.clone();
+                // Retry once if WGC monitor session was just created and first frame wasn't ready yet
+                let mut captured = None;
+                for attempt in 0..2 {
+                    let cap = Arc::clone(&capturer);
+                    let r = reg_for_cap.clone();
+                    match tokio::task::spawn_blocking(move || cap.capture_region(&r)).await {
+                        Ok(Ok(f)) => {
+                            captured = Some(f);
+                            break;
+                        }
+                        Ok(Err(CaptureError::FramePending(_))) if attempt == 0 => {
+                            tokio::time::sleep(Duration::from_millis(45)).await;
+                        }
+                        _ => break,
+                    }
+                }
+
+                if let Some(frame) = captured {
+                    let raw_seq = {
+                        let mut seq_map = coord_clone.region_ocr_sequence.lock();
+                        let entry = seq_map.entry(region.id.clone()).or_insert(0);
+                        *entry += 1;
+                        *entry
+                    };
+                    coord_clone
+                        .process_region_frame(region, raw_seq, frame, cancel_clone, true)
+                        .await;
+                }
+            }));
+        }
+
+        for t in tasks {
+            let _ = t.await;
+        }
+        Ok(())
     }
 
     async fn process_region_frame(
@@ -414,6 +492,7 @@ impl PipelineCoordinator {
         raw_seq: u64,
         frame: luma_capture::CroppedFrame,
         cancel: CancellationToken,
+        immediate_one_shot: bool,
     ) {
         let ocr_res = self
             .ocr
@@ -450,7 +529,11 @@ impl PipelineCoordinator {
 
         let stabilized = {
             let mut stab = self.stabilizer.lock();
-            stab.observe(&region.id, &ocr_out.text, ocr_out.confidence)
+            if immediate_one_shot {
+                stab.observe_immediate(&region.id, &ocr_out.text, ocr_out.confidence)
+            } else {
+                stab.observe(&region.id, &ocr_out.text, ocr_out.confidence)
+            }
         };
 
         let Some(stab_sub) = stabilized else {
@@ -778,15 +861,31 @@ impl IpcCommandHandler for PipelineCoordinator {
                 self.stop_monitoring().await;
                 ok_state_response(req_id, self.snapshot())
             }
+            IpcRequest::TranslateOnce { .. } => {
+                error_response(req_id, "Internal handler dispatch mismatch".into())
+            }
             IpcRequest::UpdateSettings { settings, .. } => {
-                let prev_tts_mode = self.settings.read().tts_execution_mode;
-                let prev_tts_enabled = self.settings.read().tts_enabled;
-                let prev_overlap = self.settings.read().tts_overlap_policy;
-                let prev_audio_dev = self.settings.read().audio_output_device.clone();
+                let prev = self.settings.read().clone();
+                let prev_tts_mode = prev.tts_execution_mode;
+                let prev_tts_enabled = prev.tts_enabled;
+                let prev_overlap = prev.tts_overlap_policy;
+                let prev_audio_dev = prev.audio_output_device.clone();
+                let translation_cfg_changed = prev.active_provider != settings.active_provider
+                    || prev.fallback_providers != settings.fallback_providers
+                    || prev.credentials != settings.credentials
+                    || (!prev.cloud_consent_granted && settings.cloud_consent_granted);
+
                 self.tts.set_volume(settings.tts_volume);
                 if settings.audio_output_device != prev_audio_dev {
                     self.tts.set_output_device(settings.audio_output_device.clone());
                 }
+                if translation_cfg_changed {
+                    // Re-evaluate current screen subtitle immediately using the newly selected online API!
+                    self.reset_pipeline_tracking();
+                }
+                self.stabilizer
+                    .lock()
+                    .set_instant_mode(settings.instant_stabilization);
                 if prev_tts_enabled && !settings.tts_enabled {
                     self.tts_wait_queue.lock().clear();
                     self.tts.stop_all().await;
@@ -855,6 +954,20 @@ impl IpcCommandHandler for PipelineCoordinator {
                         height,
                     }),
                 };
+                {
+                    let mut s = self.settings.write();
+                    if s.overlay.x != x
+                        || s.overlay.y != y
+                        || s.overlay.width != width
+                        || s.overlay.height != height
+                    {
+                        s.overlay.x = x;
+                        s.overlay.y = y;
+                        s.overlay.width = width;
+                        s.overlay.height = height;
+                        let _ = self.store.save_settings(&s);
+                    }
+                }
                 IpcServerMessage::Response {
                     request_id: req_id,
                     ok: true,
@@ -1028,6 +1141,12 @@ impl IpcCommandHandler for CoordinatorIpcAdapter {
         let req_id = req.request_id();
         if matches!(req, IpcRequest::StartMonitoring { .. }) {
             return match self.0.start_monitoring().await {
+                Ok(()) => ok_state_response(req_id, self.0.snapshot()),
+                Err(msg) => error_response(req_id, msg),
+            };
+        }
+        if matches!(req, IpcRequest::TranslateOnce { .. }) {
+            return match self.0.translate_once().await {
                 Ok(()) => ok_state_response(req_id, self.0.snapshot()),
                 Err(msg) => error_response(req_id, msg),
             };

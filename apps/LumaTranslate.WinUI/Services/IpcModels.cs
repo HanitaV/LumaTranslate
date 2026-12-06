@@ -109,6 +109,9 @@ public sealed class OverlaySettingsDto
     [JsonPropertyName("text_color")]
     public string TextColor { get; set; } = "white";
 
+    [JsonPropertyName("show_original_text")]
+    public bool ShowOriginalText { get; set; } = false;
+
     public OverlaySettingsDto Clone() => new()
     {
         FontSize = FontSize,
@@ -122,6 +125,7 @@ public sealed class OverlaySettingsDto
         BackgroundOpacity = BackgroundOpacity,
         ShowBorder = ShowBorder,
         TextColor = TextColor,
+        ShowOriginalText = ShowOriginalText,
     };
 
     public bool ContentEquals(OverlaySettingsDto? other)
@@ -141,7 +145,8 @@ public sealed class OverlaySettingsDto
             && string.Equals(Theme, other.Theme, StringComparison.OrdinalIgnoreCase)
             && Math.Abs(BackgroundOpacity - other.BackgroundOpacity) < 0.005
             && ShowBorder == other.ShowBorder
-            && string.Equals(TextColor, other.TextColor, StringComparison.OrdinalIgnoreCase);
+            && string.Equals(TextColor, other.TextColor, StringComparison.OrdinalIgnoreCase)
+            && ShowOriginalText == other.ShowOriginalText;
     }
 }
 
@@ -166,7 +171,10 @@ public sealed class ProviderCredentialsDto
 public sealed class AppSettingsDto
 {
     [JsonPropertyName("monitoring_interval_ms")]
-    public ulong MonitoringIntervalMs { get; set; } = 200;
+    public ulong MonitoringIntervalMs { get; set; } = 100;
+
+    [JsonPropertyName("instant_stabilization")]
+    public bool InstantStabilization { get; set; } = false;
 
     [JsonPropertyName("active_provider")]
     public string ActiveProvider { get; set; } = "edge";

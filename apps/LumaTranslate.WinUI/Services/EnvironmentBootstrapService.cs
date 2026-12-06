@@ -52,6 +52,26 @@ public static class EnvironmentBootstrapService
     public static string ManagedRuntimesRoot => Path.Combine(AppLocalDataRoot, "runtimes");
     public static string ManagedModelsRoot => Path.Combine(AppLocalDataRoot, "models");
     public static string ManagedToolsRoot => Path.Combine(AppLocalDataRoot, "tools");
+    private static string SkipLocalSetupMarkerPath => Path.Combine(AppLocalDataRoot, ".online-only-mode");
+
+    public static void SetOnlineWindowsOcrModeMarker(bool enabled)
+    {
+        try
+        {
+            Directory.CreateDirectory(AppLocalDataRoot);
+            if (enabled)
+            {
+                File.WriteAllText(SkipLocalSetupMarkerPath, DateTimeOffset.UtcNow.ToString("O"));
+            }
+            else if (File.Exists(SkipLocalSetupMarkerPath))
+            {
+                File.Delete(SkipLocalSetupMarkerPath);
+            }
+        }
+        catch
+        {
+        }
+    }
 
     public static ResolvedEnvironmentPaths InspectEnvironment()
     {
@@ -60,26 +80,25 @@ public static class EnvironmentBootstrapService
 
         string? ocrPy = ResolveExistingWorkerPython("ocr", workersDir);
         string? ttsPy = ResolveExistingWorkerPython("tts", workersDir);
+        bool onlineOnlyMarker = File.Exists(SkipLocalSetupMarkerPath);
 
         var missing = new List<string>();
         if (string.IsNullOrWhiteSpace(backendExe))
         {
             missing.Add("Thiếu tệp tiến trình nền LumaTranslate.Backend.exe");
         }
-        if (string.IsNullOrWhiteSpace(workersDir))
+        if (string.IsNullOrWhiteSpace(ocrPy) && !onlineOnlyMarker)
         {
-            missing.Add("Thiếu thư mục mã nguồn worker (workers\\ocr, workers\\tts)");
-        }
-        if (string.IsNullOrWhiteSpace(ocrPy))
-        {
-            missing.Add("Chưa cài đặt môi trường Python 3.12 cho PaddleOCR PP-OCRv5");
+            missing.Add("Chưa cài đặt môi trường Python 3.12 cho PaddleOCR PP-OCRv5 (hoặc nhấn 'Dùng ngay chế độ Online / Windows OCR')");
         }
 
         bool isReady = missing.Count == 0;
         string summaryVi = isReady
-            ? (string.IsNullOrWhiteSpace(ttsPy)
-                ? "Môi trường sẵn sàng (Giọng đọc mặc định: Edge TTS Trực tuyến • Chưa cài VieNeu-TTS cục bộ tùy chọn)."
-                : "Môi trường thực thi đã sẵn sàng.")
+            ? (string.IsNullOrWhiteSpace(ocrPy)
+                ? "Chế độ Nhanh gọn Online: đang dùng Windows 11 OCR tích hợp + Dịch & Giọng đọc trực tuyến (0 MB Python)."
+                : (string.IsNullOrWhiteSpace(ttsPy)
+                    ? "Môi trường sẵn sàng (PP-OCRv5 + Giọng đọc Edge TTS Trực tuyến)."
+                    : "Môi trường thực thi đầy đủ (PP-OCRv5 + VieNeu-TTS cục bộ) đã sẵn sàng."))
             : string.Join(" • ", missing);
 
         return new ResolvedEnvironmentPaths(
@@ -410,6 +429,7 @@ public static class EnvironmentBootstrapService
                 $"e = PaddleOcrEngine(preferred_device='cuda', models_dir=r'{paddleModelsDir}'); " +
                 $"info = e.initialize(); " +
                 $"_ = e._get_or_create_pipeline('korean_PP-OCRv5_mobile_rec'); " +
+                $"_ = e._get_or_create_pipeline('latin_PP-OCRv5_mobile_rec'); " +
                 $"e.shutdown(); print('OCR_VERIFIED:', json.dumps(info, ensure_ascii=False))";
 
             await RunProcessStreamingAsync(

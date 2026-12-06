@@ -338,8 +338,8 @@
                     x:Name="SkipToAppBtn"
                     AutomationProperties.AutomationId="SetupSkipButton"
                     Click="SkipToAppBtn_Click"
-                    Content="Lưu tùy chọn &amp; Mở ứng dụng ngay"
-                    Visibility="Collapsed" />
+                    Content="⚡ Mở ngay chế độ Online (Windows OCR • 0 MB tải về)"
+                    ToolTipService.ToolTip="Dùng ngay công cụ đọc chữ tích hợp sẵn của Windows 11 kết hợp dịch &amp; giọng đọc trực tuyến mà không cần chờ tải Python" />
                 <Button
                     x:Name="CancelSetupBtn"
                     AutomationProperties.AutomationId="SetupCancelButton"

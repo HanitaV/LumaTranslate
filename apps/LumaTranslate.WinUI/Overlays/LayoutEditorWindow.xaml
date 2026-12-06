@@ -1,0 +1,154 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Window
+    x:Class="LumaTranslate_WinUI.Overlays.LayoutEditorWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Chế độ Chỉnh sửa Trực quan — LumaTranslate">
+
+    <Grid
+        x:Name="RootGrid"
+        AutomationProperties.AutomationId="LayoutEditorRoot"
+        Background="#5C070B14"
+        IsTabStop="True"
+        KeyDown="RootGrid_KeyDown"
+        Loaded="RootGrid_Loaded">
+
+        <!-- Empty Space Drawing Surface + Interactive Boxes Canvas -->
+        <Canvas
+            x:Name="EditorCanvas"
+            Background="#02000000"
+            PointerCanceled="EditorCanvas_PointerReleased"
+            PointerMoved="EditorCanvas_PointerMoved"
+            PointerPressed="EditorCanvas_PointerPressed"
+            PointerReleased="EditorCanvas_PointerReleased">
+
+            <!-- Rubberband selection box when dragging on empty screen area to create a new OCR region -->
+            <Border
+                x:Name="NewRegionRubberband"
+                Width="0"
+                Height="0"
+                Background="#3310B981"
+                BorderBrush="#FF34D399"
+                BorderThickness="2"
+                CornerRadius="6"
+                IsHitTestVisible="False"
+                Visibility="Collapsed">
+                <Border
+                    Padding="8,3"
+                    HorizontalAlignment="Left"
+                    VerticalAlignment="Top"
+                    Background="#E6064E3B"
+                    CornerRadius="4">
+                    <TextBlock
+                        x:Name="RubberbandSizeText"
+                        FontSize="12"
+                        FontWeight="SemiBold"
+                        Foreground="#FFECFDF5"
+                        Text="Vùng đọc mới" />
+                </Border>
+            </Border>
+        </Canvas>
+
+        <!-- Top Floating Studio Command Bar -->
+        <Border
+            x:Name="TopCommandHud"
+            Margin="20,18,20,0"
+            Padding="18,12"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Top"
+            AutomationProperties.AutomationId="LayoutEditorToolbar"
+            Background="#F20F172A"
+            BorderBrush="#8838BDF8"
+            BorderThickness="1.5"
+            CornerRadius="14">
+            <StackPanel Spacing="8">
+                <Grid ColumnSpacing="14">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                        <TextBlock
+                            FontSize="14.5"
+                            FontWeight="Bold"
+                            Foreground="#FFF8FAFC"
+                            Text="🛠️ CHẾ ĐỘ CHỈNH SỬA TRỰC QUAN (EDITOR MODE)" />
+                        <TextBlock
+                            x:Name="EditorStatusSummaryText"
+                            FontSize="12"
+                            Foreground="#FF94A3B8"
+                            Text="Kéo giữa ô để di chuyển • Kéo 8 cạnh/góc để đổi cỡ • Kéo trên vùng trống để vẽ thêm Chỗ đọc OCR" />
+                    </StackPanel>
+
+                    <Button
+                        Grid.Column="1"
+                        AutomationProperties.AutomationId="EditorAddRegionButton"
+                        Click="AddDefaultRegionBtn_Click"
+                        Content="➕ Thêm chỗ đọc OCR"
+                        ToolTipService.ToolTip="Tạo nhanh một ô vùng đọc chữ mới ngay giữa màn hình (hoặc giữ chuột trái kéo trên nền trống)" />
+
+                    <Button
+                        Grid.Column="2"
+                        AutomationProperties.AutomationId="EditorCenterOverlayButton"
+                        Click="ResetOverlayCenterBtn_Click"
+                        Content="⌖ Vietsub giữa dưới"
+                        ToolTipService.ToolTip="Đặt lại ô hiện bản dịch Vietsub về chính giữa phía dưới màn hình" />
+
+                    <Button
+                        x:Name="EditorToggleBorderBtn"
+                        Grid.Column="3"
+                        AutomationProperties.AutomationId="EditorToggleBorderButton"
+                        Click="EditorToggleBorderBtn_Click"
+                        Content="🖼️ Ẩn khung rìa Vietsub"
+                        ToolTipService.ToolTip="Ẩn hoặc hiện viền khung của ô phụ đề Vietsub" />
+
+                    <Button
+                        Grid.Column="4"
+                        AutomationProperties.AutomationId="LayoutEditorCancelButton"
+                        Click="CancelBtn_Click"
+                        Content="✕ Hủy thay đổi"
+                        ToolTipService.ToolTip="Đóng chế độ chỉnh sửa và giữ nguyên vị trí cũ" />
+
+                    <Button
+                        Grid.Column="5"
+                        AutomationProperties.AutomationId="LayoutEditorSaveButton"
+                        Click="SaveAndCloseBtn_Click"
+                        Content="✓ Lưu bố cục &amp; Đóng (ESC)"
+                        Style="{StaticResource AccentButtonStyle}"
+                        ToolTipService.ToolTip="Áp dụng toàn bộ vị trí, kích thước chỗ đọc OCR và ô hiện dịch Vietsub" />
+                </Grid>
+
+                <!-- Color Legend -->
+                <StackPanel Orientation="Horizontal" Spacing="18">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Border
+                            Width="12"
+                            Height="12"
+                            Background="#FF10B981"
+                            CornerRadius="3" />
+                        <TextBlock
+                            FontSize="11.5"
+                            Foreground="#FFA7F3D0"
+                            Text="Ô Xanh ngọc = Chỗ đọc chữ trên màn hình (OCR) — có thể tạo nhiều ô" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Border
+                            Width="12"
+                            Height="12"
+                            Background="#FFF472B6"
+                            CornerRadius="3" />
+                        <TextBlock
+                            FontSize="11.5"
+                            Foreground="#FFFBCFE8"
+                            Text="Ô Hồng/Tím = Chỗ hiện bản dịch Vietsub — hỗ trợ A-/A+, đổi kiểu, ẩn khung rìa" />
+                    </StackPanel>
+                </StackPanel>
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>

@@ -153,12 +153,18 @@
                         x:Name="IntervalNumberBox"
                         Grid.Column="1"
                         AutomationProperties.AutomationId="MonitoringIntervalBox"
-                        Header="Chu kỳ kiểm tra màn hình (ms)"
+                        Header="Chu kỳ kiểm tra màn hình (ms • 50–100ms cho tốc độ nhanh nhất)"
                         Maximum="2000"
-                        Minimum="100"
-                        SmallChange="50"
+                        Minimum="50"
+                        SmallChange="25"
                         SpinButtonPlacementMode="Compact" />
                 </Grid>
+
+                <CheckBox
+                    x:Name="InstantStabilizationCheckBox"
+                    AutomationProperties.AutomationId="InstantStabilizationCheckBox"
+                    Click="ProviderOrConsent_Changed"
+                    Content="⚡ Chế độ Siêu tốc (0ms chờ ổn định — dịch ngay từ khung hình đầu tiên để giảm độ trễ xuống mức thấp nhất)" />
             </StackPanel>
 
             <!-- Cloud Translation Settings -->
@@ -174,13 +180,15 @@
                 <CheckBox
                     x:Name="CloudConsentCheckBox"
                     AutomationProperties.AutomationId="CloudConsentCheckBox"
+                    Click="ProviderOrConsent_Changed"
                     Content="Tôi hiểu và đồng ý gửi văn bản nhận dạng OCR lên nhà cung cấp dịch đám mây đã chọn (không gửi hình ảnh chụp màn hình)" />
 
                 <ComboBox
                     x:Name="ProviderCombo"
                     HorizontalAlignment="Stretch"
                     AutomationProperties.AutomationId="ProviderComboBox"
-                    Header="Nhà cung cấp dịch trực tuyến chính" />
+                    Header="Nhà cung cấp dịch trực tuyến chính"
+                    SelectionChanged="ProviderCombo_SelectionChanged" />
 
                 <TextBox
                     x:Name="MyMemoryEmailBox"
@@ -290,7 +298,8 @@
                     AutomationProperties.AutomationId="TtsAutoToggle"
                     Header="Tự động đọc bản dịch tiếng Việt"
                     OffContent="Tắt"
-                    OnContent="Bật" />
+                    OnContent="Bật"
+                    Toggled="TtsToggle_Toggled" />
 
                 <Grid ColumnSpacing="12">
                     <Grid.ColumnDefinitions>
@@ -302,7 +311,8 @@
                         Grid.Column="0"
                         HorizontalAlignment="Stretch"
                         AutomationProperties.AutomationId="AudioOutputDeviceComboBox"
-                        Header="Thiết bị âm thanh đầu ra (Loa / Tai nghe Windows WASAPI)" />
+                        Header="Thiết bị âm thanh đầu ra (Loa / Tai nghe Windows WASAPI)"
+                        SelectionChanged="TtsCombo_SelectionChanged" />
                     <Button
                         x:Name="RefreshAudioDevicesBtn"
                         Grid.Column="1"
@@ -324,20 +334,23 @@
                         Header="Âm lượng đọc (%)"
                         Maximum="150"
                         Minimum="0"
-                        StepFrequency="5" />
+                        StepFrequency="5"
+                        ValueChanged="TtsVolumeSlider_ValueChanged" />
                     <ComboBox
                         x:Name="TtsModeCombo"
                         Grid.Column="1"
                         HorizontalAlignment="Stretch"
                         AutomationProperties.AutomationId="TtsModeComboBox"
-                        Header="Chế độ &amp; giọng đọc TTS" />
+                        Header="Chế độ &amp; giọng đọc TTS (Tự động lưu cho mọi lần mở sau)"
+                        SelectionChanged="TtsCombo_SelectionChanged" />
                 </Grid>
 
                 <ComboBox
                     x:Name="TtsOverlapCombo"
                     HorizontalAlignment="Stretch"
                     AutomationProperties.AutomationId="TtsOverlapPolicyComboBox"
-                    Header="Khi có bản dịch mới lúc chưa đọc xong câu trước" />
+                    Header="Khi có bản dịch mới lúc chưa đọc xong câu trước"
+                    SelectionChanged="TtsCombo_SelectionChanged" />
 
                 <StackPanel Orientation="Horizontal" Spacing="10">
                     <Button
@@ -437,11 +450,19 @@
                         x:Name="OverlayShowBorderSwitch"
                         Grid.Column="1"
                         AutomationProperties.AutomationId="OverlayShowBorderSwitch"
-                        Header="Viền trang trí quanh ô"
-                        OffContent="Ẩn viền"
-                        OnContent="Hiện viền"
+                        Header="Khung rìa quanh ô Vietsub"
+                        OffContent="Đã ẩn khung rìa"
+                        OnContent="Hiện khung rìa"
                         Toggled="OverlayDecorationSwitch_Toggled" />
                 </Grid>
+
+                <ToggleSwitch
+                    x:Name="OverlayShowOriginalSwitch"
+                    AutomationProperties.AutomationId="OverlayShowOriginalSwitch"
+                    Header="Chế độ Song ngữ (Hiện thêm dòng văn bản gốc phía trên câu Vietsub)"
+                    OffContent="Chỉ hiện tiếng Việt"
+                    OnContent="Hiện cả chữ gốc &amp; tiếng Việt"
+                    Toggled="OverlayDecorationSwitch_Toggled" />
 
                 <Grid ColumnSpacing="16" RowSpacing="12">
                     <Grid.ColumnDefinitions>

@@ -5,28 +5,57 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:vm="using:LumaTranslate_WinUI.ViewModels">
 
-    <ScrollViewer Padding="24,14,24,24" VerticalScrollBarVisibility="Auto">
-        <StackPanel MaxWidth="1080" Spacing="14">
+    <ScrollViewer Padding="20,12,20,24" VerticalScrollBarVisibility="Auto">
+        <StackPanel MaxWidth="1120" Spacing="12">
 
-            <!-- Always-visible Primary & Vietsub Toolbar (never hidden behind '...' at 150% DPI) -->
+            <!-- Studio Command Deck (3 tidy rows — 100% visible at 150% DPI without horizontal clipping) -->
             <Grid
-                Padding="12,8"
+                Padding="12,10"
                 Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                 BorderThickness="1"
-                CornerRadius="8"
+                CornerRadius="10"
                 RowSpacing="8">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="8">
+                <!-- Row 0: Capture, Visual Editor Mode, Start/Stop, One-Shot Translate & Low-Latency Mode -->
+                <Grid Grid.Row="0" ColumnSpacing="6">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <Button
+                        x:Name="StartStopBtn"
+                        Grid.Column="0"
+                        AutomationProperties.AutomationId="ToggleMonitoringButton"
+                        Click="StartStopBtn_Click"
+                        Content="{x:Bind ViewModel.StartStopButtonText, Mode=OneWay}"
+                        Style="{ThemeResource AccentButtonStyle}"
+                        ToolTipService.ToolTip="Bắt đầu hoặc dừng dịch tự động liên tục theo thời gian thực (Phím tắt toàn cục: Alt + S)" />
+
+                    <Button
+                        x:Name="TranslateOnceBtn"
+                        Grid.Column="1"
+                        AutomationProperties.AutomationId="TranslateOnceButton"
+                        Click="TranslateOnceBtn_Click"
+                        Content="⚡ Dịch 1 lần"
+                        ToolTipService.ToolTip="Chụp và dịch NGAY LẬP TỨC (0ms chờ) khung hình hiện tại mà không cần bật chạy liên tục (Phím tắt: Alt + D)" />
+
                     <Button
                         x:Name="SelectRegionBtn"
+                        Grid.Column="2"
                         AutomationProperties.AutomationId="SelectRegionButton"
                         Click="SelectRegionBtn_Click"
-                        ToolTipService.ToolTip="Kéo chuột chọn khu vực phụ đề trên màn hình rồi tự chọn ngôn ngữ cần dịch">
+                        ToolTipService.ToolTip="Nhấp rồi giữ chuột trái kéo bao quanh vùng chữ trên màn hình để tạo chỗ đọc OCR mới">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <SymbolIcon Symbol="Crop" />
                             <TextBlock Text="Chọn vùng đọc" />
@@ -34,36 +63,58 @@
                     </Button>
 
                     <Button
-                        x:Name="AddManualRegionBtn"
-                        AutomationProperties.AutomationId="AddRegionButton"
-                        Click="AddManualRegionBtn_Click"
-                        ToolTipService.ToolTip="Nhập tọa độ vùng đọc và chọn ngôn ngữ bằng hộp thoại">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <SymbolIcon Symbol="Add" />
-                            <TextBlock Text="Thêm tọa độ" />
-                        </StackPanel>
-                    </Button>
+                        x:Name="EditorModeBtn"
+                        Grid.Column="3"
+                        AutomationProperties.AutomationId="EditorModeButton"
+                        Click="EditorModeBtn_Click"
+                        Content="🛠️ Editor Mode"
+                        ToolTipService.ToolTip="Mở Chế độ Chỉnh sửa Trực quan: hiện đồng thời tất cả chỗ đọc OCR và ô hiện bản dịch ngay trên màn hình để kéo thả, vẽ thêm và co giãn 8 hướng (Phím tắt: Alt + E)" />
 
-                    <Button
-                        x:Name="StartStopBtn"
-                        AutomationProperties.AutomationId="ToggleMonitoringButton"
-                        Click="StartStopBtn_Click"
-                        Content="{x:Bind ViewModel.StartStopButtonText, Mode=OneWay}"
-                        Style="{ThemeResource AccentButtonStyle}" />
-                </StackPanel>
+                    <ToggleButton
+                        x:Name="InstantLowLatencyToggle"
+                        Grid.Column="5"
+                        AutomationProperties.AutomationId="InstantModeToggleButton"
+                        Click="InstantLowLatencyToggle_Click"
+                        Content="{x:Bind ViewModel.InstantModeButtonText, Mode=OneWay}"
+                        IsChecked="{x:Bind ViewModel.IsInstantLowLatencyMode, Mode=OneWay}"
+                        ToolTipService.ToolTip="Bật Chế độ Siêu tốc (0ms chờ ổn định + quét 80ms) để giảm độ trễ dịch xuống mức thấp nhất cho phụ đề phim/YouTube" />
+                </Grid>
 
-                <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8">
+                <!-- Row 1: Vietsub Box Controls (Show/Hide, Hide Frame Border, Theme, Bilingual, Lock/Move, Center) -->
+                <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6">
                     <ToggleButton
                         x:Name="ShowOverlayToggle"
                         AutomationProperties.AutomationId="OverlayToggleButton"
                         Click="ShowOverlayToggle_Click"
                         IsChecked="{x:Bind ViewModel.OverlayVisible, Mode=TwoWay}"
-                        ToolTipService.ToolTip="Hiện hoặc ẩn cửa sổ Vietsub nổi trên màn hình">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
+                        ToolTipService.ToolTip="Hiện hoặc ẩn cửa sổ phụ đề Vietsub nổi trên màn hình">
+                        <StackPanel Orientation="Horizontal" Spacing="5">
                             <SymbolIcon Symbol="Caption" />
-                            <TextBlock Text="Hiện khung Vietsub" />
+                            <TextBlock Text="Hiện Vietsub" />
                         </StackPanel>
                     </ToggleButton>
+
+                    <Button
+                        x:Name="ToggleOverlayBorderBtn"
+                        AutomationProperties.AutomationId="ToggleOverlayBorderButton"
+                        Click="ToggleOverlayBorderBtn_Click"
+                        Content="{x:Bind ViewModel.ToggleOverlayBorderButtonText, Mode=OneWay}"
+                        ToolTipService.ToolTip="Ẩn hoặc hiện đường viền khung rìa của chỗ hiện bản dịch Vietsub (Phím tắt: Alt + B)" />
+
+                    <Button
+                        x:Name="CycleOverlayThemeBtn"
+                        AutomationProperties.AutomationId="CycleOverlayThemeButton"
+                        Click="CycleOverlayThemeBtn_Click"
+                        Content="🎨 Đổi kiểu"
+                        ToolTipService.ToolTip="{x:Bind ViewModel.CurrentOverlayThemeDisplay, Mode=OneWay}" />
+
+                    <ToggleButton
+                        x:Name="BilingualOverlayToggle"
+                        AutomationProperties.AutomationId="BilingualOverlayToggleButton"
+                        Click="BilingualOverlayToggle_Click"
+                        Content="📖 Song ngữ"
+                        IsChecked="{x:Bind ViewModel.IsBilingualOverlay, Mode=OneWay}"
+                        ToolTipService.ToolTip="Hiện thêm dòng văn bản gốc nhỏ phía trên câu dịch tiếng Việt trong ô Vietsub" />
 
                     <ToggleButton
                         x:Name="MoveOverlayToggle"
@@ -71,42 +122,98 @@
                         Click="MoveOverlayToggle_Click"
                         Content="{x:Bind ViewModel.MoveOverlayButtonText, Mode=OneWay}"
                         IsChecked="{x:Bind ViewModel.IsOverlayMoveMode, Mode=OneWay}"
-                        ToolTipService.ToolTip="Mở khóa để giữ chuột kéo đổi vị trí hoặc kéo góc đổi kích thước khung Vietsub" />
-
-                    <Button
-                        x:Name="CycleOverlayThemeBtn"
-                        AutomationProperties.AutomationId="CycleOverlayThemeButton"
-                        Click="CycleOverlayThemeBtn_Click"
-                        Content="🎨 Đổi kiểu Vietsub"
-                        ToolTipService.ToolTip="{x:Bind ViewModel.CurrentOverlayThemeDisplay, Mode=OneWay}" />
+                        ToolTipService.ToolTip="Mở khóa để giữ chuột kéo đổi vị trí hoặc kéo 8 cạnh/góc đổi kích thước ô Vietsub; bấm lại để khóa xuyên chuột khi chơi game" />
 
                     <Button
                         x:Name="ResetOverlayPosBtn"
                         AutomationProperties.AutomationId="ResetOverlayPositionQuickButton"
                         Click="ResetOverlayPosBtn_Click"
-                        Content="⌖ Giữa màn hình"
-                        ToolTipService.ToolTip="Đưa ô hiện Vietsub về chính giữa phía dưới màn hình và mở khóa để kéo thả" />
+                        Content="⌖ Giữa dưới"
+                        ToolTipService.ToolTip="Đưa ô hiện bản dịch Vietsub về chính giữa phía dưới màn hình" />
+                </StackPanel>
+
+                <!-- Row 2: TTS Controls, Persistent Voice Picker & Quick Button Guide Toggle -->
+                <Grid Grid.Row="2" ColumnSpacing="6">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
 
                     <ToggleButton
                         x:Name="QuickTtsToggle"
+                        Grid.Column="0"
                         AutomationProperties.AutomationId="QuickTtsToggleButton"
                         Click="QuickTtsToggle_Click"
                         IsChecked="{x:Bind ViewModel.IsTtsEnabled, Mode=OneWay}"
-                        ToolTipService.ToolTip="Bật hoặc tắt tự động đọc giọng nói tiếng Việt (Edge TTS / VieNeu-TTS)">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
+                        ToolTipService.ToolTip="Bật hoặc tắt tự động thuyết minh tiếng Việt mỗi khi có câu dịch mới">
+                        <StackPanel Orientation="Horizontal" Spacing="5">
                             <SymbolIcon Symbol="Volume" />
-                            <TextBlock Text="Đọc giọng nói (TTS)" />
+                            <TextBlock Text="Đọc TTS" />
                         </StackPanel>
                     </ToggleButton>
 
                     <Button
                         x:Name="QuickTtsOverlapBtn"
+                        Grid.Column="1"
                         AutomationProperties.AutomationId="QuickTtsOverlapButton"
                         Click="QuickTtsOverlapBtn_Click"
                         Content="{x:Bind ViewModel.TtsOverlapQuickButtonText, Mode=OneWay}"
-                        ToolTipService.ToolTip="Đổi cách xử lý khi có bản dịch mới lúc câu cũ chưa đọc xong: Ngắt đọc ngay câu mới (Skip) hoặc Đợi đọc xong câu hiện tại" />
-                </StackPanel>
+                        ToolTipService.ToolTip="Chọn cách đọc khi câu mới xuất hiện lúc câu cũ chưa đọc xong: Ngắt đọc ngay câu mới (Skip) hoặc Đợi đọc xong" />
+
+                    <ComboBox
+                        x:Name="QuickTtsVoiceCombo"
+                        Grid.Column="2"
+                        HorizontalAlignment="Stretch"
+                        AutomationProperties.AutomationId="QuickTtsVoiceComboBox"
+                        ItemsSource="{x:Bind vm:MainViewModel.SupportedTtsModes}"
+                        SelectedItem="{x:Bind ViewModel.SelectedTtsModeOption, Mode=OneWay}"
+                        SelectionChanged="QuickTtsVoiceCombo_SelectionChanged"
+                        ToolTipService.ToolTip="Chọn giọng đọc TTS tiếng Việt (Tự động lưu cho mọi lần mở ứng dụng tiếp theo)" />
+
+                    <ToggleButton
+                        x:Name="QuickGuideToggleBtn"
+                        Grid.Column="3"
+                        AutomationProperties.AutomationId="QuickGuideToggleButton"
+                        Click="QuickGuideToggleBtn_Click"
+                        Content="❓ Giải thích nút"
+                        ToolTipService.ToolTip="Hiện/ẩn bảng giải thích nhanh tác dụng và cách bấm từng nút ngay tại đây" />
+                </Grid>
             </Grid>
+
+            <!-- Collapsible Inline Quick Guide Card -->
+            <Border
+                x:Name="InlineQuickGuideCard"
+                Padding="16,12"
+                AutomationProperties.AutomationId="InlineQuickGuideCard"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
+                BorderThickness="1.5"
+                CornerRadius="10"
+                Visibility="Collapsed">
+                <StackPanel Spacing="8">
+                    <Grid ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock
+                            FontWeight="SemiBold"
+                            Text="💡 Tóm tắt nhanh các nút &amp; thao tác kéo thả trực quan" />
+                        <Button
+                            Grid.Column="1"
+                            AutomationProperties.AutomationId="OpenFullGuideFromQuickCardButton"
+                            Click="OpenFullGuideBtn_Click"
+                            Content="📖 Xem Hướng dẫn đầy đủ từng nút →" />
+                    </Grid>
+                    <TextBlock
+                        FontSize="12.5"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Text="• 🛠️ Editor Mode (Alt + E): Hiện cùng lúc mọi 'Chỗ đọc OCR' (màu xanh) và 'Ô hiện Vietsub' (màu hồng) lên màn hình — giữ chuột giữa ô để di chuyển, kéo 8 chấm cạnh/góc để co giãn, hoặc kéo trên nền trống để vẽ vùng đọc mới!&#x0a;• ⚡ Dịch 1 lần (Alt + D) &amp; ⚡ Siêu tốc: 'Dịch 1 lần' chụp dịch ngay tức khắc câu hiện tại; bật 'Siêu tốc' để bỏ thời gian chờ hiệu ứng chữ chạy (delay thấp nhất).&#x0a;• 🖼️ Ẩn khung rìa (Alt + B) &amp; 🎨 Đổi kiểu: Ẩn hoàn toàn viền quanh ô Vietsub (viền chỉnh sửa chỉ hiện khi đưa chuột vào và tự biến mất khi rời chuột!).&#x0a;• ↕️ Co giãn bố cục trong app: Giữ chuột vào các thanh '═══ Kéo co giãn ═══' bên dưới để mở rộng chỗ nhìn vùng đọc hoặc chỗ nhìn các dòng dịch!"
+                        TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
 
             <InfoBar
                 Title="Xác nhận quyền riêng tư dịch đám mây"
@@ -131,19 +238,44 @@
                 Message="{x:Bind ViewModel.BannerMessage, Mode=OneWay}"
                 Severity="Informational" />
 
-            <!-- Monitored Regions Section -->
-            <StackPanel Spacing="8">
-                <TextBlock
-                    Style="{ThemeResource SubtitleTextBlockStyle}"
-                    Text="Các khu vực màn hình sẽ đọc để dịch" />
+            <!-- Section 1: Resizable Monitored OCR Regions Panel -->
+            <StackPanel Spacing="6">
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock
+                        Grid.Column="0"
+                        VerticalAlignment="Center"
+                        Style="{ThemeResource SubtitleTextBlockStyle}"
+                        Text="Chỗ đọc chữ trên màn hình (OCR)" />
+                    <Button
+                        x:Name="AddManualRegionBtn"
+                        Grid.Column="1"
+                        Padding="10,4"
+                        AutomationProperties.AutomationId="AddRegionButton"
+                        Click="AddManualRegionBtn_Click"
+                        Content="➕ Nhập tọa độ số"
+                        FontSize="12"
+                        ToolTipService.ToolTip="Thêm vùng đọc bằng cách nhập số X, Y, Rộng, Cao chính xác" />
+                    <Button
+                        Grid.Column="2"
+                        Padding="10,4"
+                        Click="EditorModeBtn_Click"
+                        Content="🛠️ Chỉnh trực quan trên màn hình"
+                        FontSize="12"
+                        ToolTipService.ToolTip="Mở Editor Mode để kéo và co giãn trực tiếp các vùng đọc trên màn hình" />
+                </Grid>
 
                 <!-- Empty State Guidance -->
                 <StackPanel
-                    Padding="20"
+                    Padding="18"
                     Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                     BorderThickness="1"
-                    CornerRadius="8"
+                    CornerRadius="10"
                     Spacing="10"
                     Visibility="{x:Bind ViewModel.EmptyRegionsVisibility, Mode=OneWay}">
                     <TextBlock
@@ -152,194 +284,358 @@
                     <TextBlock
                         FontSize="13"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                        Text="1. Nhấn 'Chọn vùng đọc' để kéo khung bao quanh vùng chữ trên màn hình và tự chọn ngôn ngữ nguồn.&#x0a;2. Nhấn '✥ Di chuyển Vietsub' ở thanh công cụ phía trên để kéo khung hiển thị Vietsub tới vị trí mong muốn."
+                        Text="1. Bấm 'Chọn vùng đọc' để quét nhanh khung chữ, HOẶC bấm '🛠️ Editor Mode' (Alt + E) để vừa vẽ vùng đọc vừa chỉnh kích thước ô hiện bản dịch Vietsub trực quan trên màn hình!&#x0a;2. Sau khi có vùng đọc, bấm '▶ Bắt đầu dịch' (Alt + S) để dịch tự động hoặc '⚡ Dịch 1 lần' (Alt + D)."
                         TextWrapping="Wrap" />
-                    <StackPanel Orientation="Horizontal" Spacing="10">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
                         <Button
                             Click="SelectRegionBtn_Click"
-                            Content="Chọn vùng đọc trên màn hình"
+                            Content="➕ Chọn vùng đọc trên màn hình"
                             Style="{ThemeResource AccentButtonStyle}" />
                         <Button
-                            Click="MoveOverlayQuickBtn_Click"
-                            Content="✥ Mở khóa di chuyển chỗ hiện Vietsub" />
+                            Click="EditorModeBtn_Click"
+                            Content="🛠️ Mở Editor Mode trực quan (Alt + E)" />
                         <Button
-                            Click="CycleOverlayThemeBtn_Click"
-                            Content="🎨 Đổi trang trí ô Vietsub (Trong suốt / Anime...)" />
+                            Click="OpenFullGuideBtn_Click"
+                            Content="📖 Xem hướng dẫn chi tiết" />
                     </StackPanel>
                 </StackPanel>
 
-                <ListView
-                    x:Name="RegionsListView"
-                    AutomationProperties.AutomationId="MonitoredRegionsList"
-                    ItemsSource="{x:Bind ViewModel.Regions, Mode=OneWay}"
-                    SelectionMode="None"
-                    Visibility="{x:Bind ViewModel.RegionsListVisibility, Mode=OneWay}">
-                    <ListView.ItemContainerStyle>
-                        <Style TargetType="ListViewItem">
-                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                            <Setter Property="Padding" Value="0,4" />
-                        </Style>
-                    </ListView.ItemContainerStyle>
-                    <ListView.ItemTemplate>
-                        <DataTemplate x:DataType="vm:RegionItemViewModel">
-                            <Grid
-                                Padding="14,12"
-                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                BorderThickness="1"
-                                CornerRadius="8"
-                                RowSpacing="10">
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                </Grid.RowDefinitions>
+                <!-- Resizable Regions List Container -->
+                <StackPanel Spacing="4" Visibility="{x:Bind ViewModel.RegionsListVisibility, Mode=OneWay}">
+                    <Border
+                        x:Name="RegionsResizableHost"
+                        Height="195"
+                        MinHeight="110"
+                        MaxHeight="540"
+                        Padding="6,4"
+                        Background="{ThemeResource LayerFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="10">
+                        <ListView
+                            x:Name="RegionsListView"
+                            AutomationProperties.AutomationId="MonitoredRegionsList"
+                            ItemsSource="{x:Bind ViewModel.Regions, Mode=OneWay}"
+                            SelectionMode="None">
+                            <ListView.ItemContainerStyle>
+                                <Style TargetType="ListViewItem">
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    <Setter Property="Padding" Value="0,4" />
+                                </Style>
+                            </ListView.ItemContainerStyle>
+                            <ListView.ItemTemplate>
+                                <DataTemplate x:DataType="vm:RegionItemViewModel">
+                                    <Grid
+                                        Padding="12,10"
+                                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="8"
+                                        RowSpacing="8">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
 
-                                <!-- Row 0: Enable toggle + Region Title & Coordinates + Action Buttons -->
-                                <Grid Grid.Row="0" ColumnSpacing="10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
+                                        <Grid Grid.Row="0" ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
 
-                                    <CheckBox
-                                        Grid.Column="0"
-                                        MinWidth="0"
-                                        VerticalAlignment="Center"
-                                        Click="RegionEnabledCheckBox_Click"
-                                        Content="Bật đọc"
-                                        IsChecked="{x:Bind Enabled, Mode=OneWay}"
-                                        Tag="{x:Bind Id}"
-                                        ToolTipService.ToolTip="Bật hoặc tạm dừng đọc OCR khu vực này" />
+                                            <CheckBox
+                                                Grid.Column="0"
+                                                MinWidth="0"
+                                                VerticalAlignment="Center"
+                                                Click="RegionEnabledCheckBox_Click"
+                                                Content="Bật đọc"
+                                                IsChecked="{x:Bind Enabled, Mode=OneWay}"
+                                                Tag="{x:Bind Id}"
+                                                ToolTipService.ToolTip="Bật hoặc tạm dừng đọc OCR khu vực này" />
 
-                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                        <TextBlock
-                                            FontSize="15"
-                                            FontWeight="SemiBold"
-                                            Text="{x:Bind Name, Mode=OneWay}" />
-                                        <TextBlock
-                                            FontSize="12"
-                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                            Text="{x:Bind GeometrySummary, Mode=OneWay}"
-                                            TextWrapping="Wrap" />
-                                    </StackPanel>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                                <TextBlock
+                                                    FontSize="14.5"
+                                                    FontWeight="SemiBold"
+                                                    Text="{x:Bind Name, Mode=OneWay}" />
+                                                <TextBlock
+                                                    FontSize="12"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    Text="{x:Bind GeometrySummary, Mode=OneWay}"
+                                                    TextWrapping="Wrap" />
+                                            </StackPanel>
 
-                                    <Button
-                                        Grid.Column="2"
-                                        VerticalAlignment="Center"
-                                        Click="RepickRegionBtn_Click"
-                                        Content="Kéo lại vùng"
-                                        Tag="{x:Bind Id}"
-                                        ToolTipService.ToolTip="Kéo chọn lại khung màn hình cho vùng này" />
+                                            <Button
+                                                Grid.Column="2"
+                                                VerticalAlignment="Center"
+                                                Click="RepickRegionBtn_Click"
+                                                Content="Kéo lại vùng"
+                                                Tag="{x:Bind Id}"
+                                                ToolTipService.ToolTip="Kéo chọn lại khung màn hình cho vùng này" />
 
-                                    <Button
-                                        Grid.Column="3"
-                                        VerticalAlignment="Center"
-                                        Click="EditRegionBtn_Click"
-                                        Content="Sửa chi tiết"
-                                        Tag="{x:Bind Id}"
-                                        ToolTipService.ToolTip="Đổi tên vùng hoặc nhập tọa độ X, Y, Rộng, Cao chính xác" />
+                                            <Button
+                                                Grid.Column="3"
+                                                VerticalAlignment="Center"
+                                                Click="EditRegionBtn_Click"
+                                                Content="Sửa số"
+                                                Tag="{x:Bind Id}"
+                                                ToolTipService.ToolTip="Đổi tên vùng hoặc nhập tọa độ X, Y, Rộng, Cao chính xác" />
 
-                                    <Button
-                                        Grid.Column="4"
-                                        VerticalAlignment="Center"
-                                        Click="DeleteRegionBtn_Click"
-                                        Content="Xóa"
-                                        Tag="{x:Bind Id}" />
-                                </Grid>
+                                            <Button
+                                                Grid.Column="4"
+                                                VerticalAlignment="Center"
+                                                Click="DeleteRegionBtn_Click"
+                                                Content="Xóa"
+                                                Tag="{x:Bind Id}"
+                                                ToolTipService.ToolTip="Xóa vùng đọc này" />
+                                        </Grid>
 
-                                <!-- Row 1: Prominent Per-Region Source Language Selector -->
-                                <Grid Grid.Row="1" ColumnSpacing="12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock
-                                        Grid.Column="0"
-                                        VerticalAlignment="Center"
-                                        FontSize="13"
-                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                        Text="Ngôn ngữ đọc ở vùng này:" />
-                                    <ComboBox
-                                        Grid.Column="1"
-                                        HorizontalAlignment="Stretch"
-                                        ItemsSource="{x:Bind AvailableLanguages}"
-                                        SelectedItem="{x:Bind SelectedLanguageOption, Mode=OneWay}"
-                                        SelectionChanged="RegionLanguageCombo_SelectionChanged"
-                                        Tag="{x:Bind Id}"
-                                        ToolTipService.ToolTip="Tự chọn ngôn ngữ gốc của chữ trong vùng màn hình này" />
-                                </Grid>
-                            </Grid>
-                        </DataTemplate>
-                    </ListView.ItemTemplate>
-                </ListView>
+                                        <Grid Grid.Row="1" ColumnSpacing="10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock
+                                                Grid.Column="0"
+                                                VerticalAlignment="Center"
+                                                FontSize="12.5"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Text="Ngôn ngữ đọc ở vùng này:" />
+                                            <ComboBox
+                                                Grid.Column="1"
+                                                HorizontalAlignment="Stretch"
+                                                ItemsSource="{x:Bind AvailableLanguages}"
+                                                SelectedItem="{x:Bind SelectedLanguageOption, Mode=OneWay}"
+                                                SelectionChanged="RegionLanguageCombo_SelectionChanged"
+                                                Tag="{x:Bind Id}"
+                                                ToolTipService.ToolTip="Chọn ngôn ngữ gốc của chữ trong vùng màn hình này" />
+                                        </Grid>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                    </Border>
+
+                    <!-- Interactive Drag Splitter for Regions Panel Height -->
+                    <Border
+                        x:Name="RegionsHeightSplitter"
+                        Height="16"
+                        AutomationProperties.AutomationId="RegionsHeightSplitter"
+                        Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                        CornerRadius="6"
+                        PointerCanceled="RegionsSplitter_PointerReleased"
+                        PointerMoved="RegionsSplitter_PointerMoved"
+                        PointerPressed="RegionsSplitter_PointerPressed"
+                        PointerReleased="RegionsSplitter_PointerReleased"
+                        ToolTipService.ToolTip="Giữ chuột trái và kéo lên/xuống để thay đổi chiều cao danh sách vùng đọc OCR">
+                        <TextBlock
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            FontSize="11"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Text="═══ ↕ Giữ chuột kéo lên/xuống để co giãn khung vùng đọc ═══" />
+                    </Border>
+                </StackPanel>
             </StackPanel>
 
-            <!-- Current Translation Section -->
-            <Grid
-                Padding="18"
-                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                BorderThickness="1"
-                CornerRadius="8"
-                RowSpacing="10">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
+            <!-- Section 2: Resizable Live Translation & Dialogue Lines Viewer ("Chỗ nhìn các dòng để dịch") -->
+            <StackPanel Spacing="4">
+                <Grid
+                    x:Name="TranslationViewerBox"
+                    Height="310"
+                    MinHeight="185"
+                    MaxHeight="680"
+                    Padding="16,14"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    RowSpacing="8">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
 
-                <TextBlock
-                    Grid.Row="0"
-                    Style="{ThemeResource SubtitleTextBlockStyle}"
-                    Text="Bản dịch hiện tại" />
+                    <!-- Header + Font Zoom + Copy + Clear -->
+                    <Grid Grid.Row="0" ColumnSpacing="6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
 
-                <StackPanel Grid.Row="1" Spacing="4">
+                        <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                            <TextBlock
+                                Style="{ThemeResource SubtitleTextBlockStyle}"
+                                Text="Khung xem Bản dịch &amp; Các dòng hội thoại trực tiếp" />
+                            <TextBlock
+                                FontSize="11.5"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="{x:Bind ViewModel.LatencySummary, Mode=OneWay}" />
+                        </StackPanel>
+
+                        <Button
+                            Grid.Column="1"
+                            Padding="8,4"
+                            AutomationProperties.AutomationId="ZoomOutTranslationViewButton"
+                            Click="PreviewFontMinusBtn_Click"
+                            Content="A-"
+                            FontSize="12"
+                            ToolTipService.ToolTip="Thu nhỏ cỡ chữ trong khung xem các dòng dịch" />
+
+                        <Button
+                            Grid.Column="2"
+                            Padding="8,4"
+                            AutomationProperties.AutomationId="ZoomInTranslationViewButton"
+                            Click="PreviewFontPlusBtn_Click"
+                            Content="A+"
+                            FontSize="12"
+                            ToolTipService.ToolTip="Phóng to cỡ chữ trong khung xem các dòng dịch" />
+
+                        <Button
+                            Grid.Column="3"
+                            Padding="10,4"
+                            AutomationProperties.AutomationId="CopyTranslationButton"
+                            Click="CopyCurrentTranslationBtn_Click"
+                            Content="📋 Sao chép"
+                            FontSize="12"
+                            ToolTipService.ToolTip="Sao chép nhanh câu bản dịch tiếng Việt hiện tại vào bộ nhớ tạm (Clipboard)" />
+
+                        <Button
+                            Grid.Column="4"
+                            Padding="10,4"
+                            AutomationProperties.AutomationId="ClearLiveLinesButton"
+                            Click="ClearLiveLinesBtn_Click"
+                            Content="🧹 Xóa dòng tạm"
+                            FontSize="12"
+                            ToolTipService.ToolTip="Làm sạch danh sách các dòng hiển thị tạm thời bên dưới (không xóa Lịch sử đã lưu)" />
+                    </Grid>
+
+                    <!-- Highlighted Latest Subtitle -->
+                    <Border
+                        Grid.Row="1"
+                        Padding="12,10"
+                        Background="{ThemeResource LayerFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8">
+                        <StackPanel Spacing="4">
+                            <TextBlock
+                                AutomationProperties.AutomationId="CurrentOriginalTextBlock"
+                                FontSize="{x:Bind ViewModel.PreviewOriginalFontSize, Mode=OneWay}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                IsTextSelectionEnabled="True"
+                                Text="{x:Bind ViewModel.CurrentOriginalText, Mode=OneWay}"
+                                TextWrapping="Wrap" />
+                            <TextBlock
+                                AutomationProperties.AutomationId="CurrentVietnameseTextBlock"
+                                FontSize="{x:Bind ViewModel.PreviewVietnameseFontSize, Mode=OneWay}"
+                                FontWeight="SemiBold"
+                                IsTextSelectionEnabled="True"
+                                Text="{x:Bind ViewModel.CurrentVietnameseText, Mode=OneWay}"
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Scrollable Recent Dialogue Lines Stream -->
+                    <Grid Grid.Row="2">
+                        <TextBlock
+                            VerticalAlignment="Center"
+                            FontSize="12.5"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            HorizontalAlignment="Center"
+                            Text="Các dòng hội thoại dịch liên tiếp sẽ nối đuôi nhau tại đây — kéo thanh bên dưới để mở rộng khung xem!"
+                            TextAlignment="Center"
+                            TextWrapping="Wrap"
+                            Visibility="{x:Bind ViewModel.EmptyLiveLinesVisibility, Mode=OneWay}" />
+
+                        <ListView
+                            AutomationProperties.AutomationId="LiveDialogueLinesList"
+                            ItemsSource="{x:Bind ViewModel.LiveDialogueLines, Mode=OneWay}"
+                            SelectionMode="None"
+                            Visibility="{x:Bind ViewModel.LiveLinesListVisibility, Mode=OneWay}">
+                            <ListView.ItemContainerStyle>
+                                <Style TargetType="ListViewItem">
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    <Setter Property="Padding" Value="0,3" />
+                                </Style>
+                            </ListView.ItemContainerStyle>
+                            <ListView.ItemTemplate>
+                                <DataTemplate x:DataType="vm:LiveSubtitleLineViewModel">
+                                    <Border
+                                        Padding="10,6"
+                                        Background="{ThemeResource SubtleFillColorTertiaryBrush}"
+                                        CornerRadius="6">
+                                        <StackPanel Spacing="2">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock
+                                                    Grid.Column="0"
+                                                    FontSize="12"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    IsTextSelectionEnabled="True"
+                                                    Text="{x:Bind OriginalText}"
+                                                    TextWrapping="Wrap" />
+                                                <TextBlock
+                                                    Grid.Column="1"
+                                                    Margin="8,0,0,0"
+                                                    FontSize="11"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    Text="{x:Bind TimeBadge}" />
+                                            </Grid>
+                                            <TextBlock
+                                                FontSize="14.5"
+                                                FontWeight="SemiBold"
+                                                IsTextSelectionEnabled="True"
+                                                Text="{x:Bind VietnameseText}"
+                                                TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                    </Grid>
+                </Grid>
+
+                <!-- Interactive Drag Splitter for Live Translation Box Height -->
+                <Border
+                    x:Name="TranslationHeightSplitter"
+                    Height="18"
+                    AutomationProperties.AutomationId="TranslationHeightSplitter"
+                    Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                    CornerRadius="6"
+                    PointerCanceled="TranslationSplitter_PointerReleased"
+                    PointerMoved="TranslationSplitter_PointerMoved"
+                    PointerPressed="TranslationSplitter_PointerPressed"
+                    PointerReleased="TranslationSplitter_PointerReleased"
+                    ToolTipService.ToolTip="Giữ chuột trái và kéo lên/xuống để thay đổi kích thước ô nhìn các dòng bản dịch">
                     <TextBlock
-                        FontSize="12"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        FontSize="11"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                        Text="Văn bản gốc (OCR)" />
-                    <TextBlock
-                        AutomationProperties.AutomationId="CurrentOriginalTextBlock"
-                        FontSize="16"
-                        IsTextSelectionEnabled="True"
-                        Text="{x:Bind ViewModel.CurrentOriginalText, Mode=OneWay}"
-                        TextWrapping="Wrap" />
-                </StackPanel>
-
-                <StackPanel Grid.Row="2" Spacing="4">
-                    <TextBlock
-                        FontSize="12"
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                        Text="Bản dịch Tiếng Việt (Vietsub)" />
-                    <TextBlock
-                        AutomationProperties.AutomationId="CurrentVietnameseTextBlock"
-                        FontSize="20"
-                        FontWeight="SemiBold"
-                        IsTextSelectionEnabled="True"
-                        Text="{x:Bind ViewModel.CurrentVietnameseText, Mode=OneWay}"
-                        TextWrapping="Wrap" />
-                </StackPanel>
-
-                <TextBlock
-                    Grid.Row="3"
-                    FontSize="12"
-                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                    Text="{x:Bind ViewModel.LatencySummary, Mode=OneWay}" />
-            </Grid>
+                        Text="═══ ↕ Giữ chuột kéo lên/xuống để co giãn ô nhìn các dòng dịch ═══" />
+                </Border>
+            </StackPanel>
 
             <!-- Runtime Execution Status Summary -->
             <Grid
-                Padding="16"
+                Padding="14,12"
                 Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                 BorderThickness="1"
                 ColumnSpacing="20"
-                CornerRadius="8"
-                RowSpacing="8">
+                CornerRadius="10"
+                RowSpacing="6">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="*" />
@@ -378,7 +674,7 @@
                 </StackPanel>
 
                 <StackPanel Grid.Row="1" Grid.Column="1" Spacing="2">
-                    <TextBlock FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Trạng thái giám sát" />
+                    <TextBlock FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Trạng thái &amp; Phím tắt nhanh" />
                     <TextBlock
                         AutomationProperties.AutomationId="MonitoringStatusTextBlock"
                         FontWeight="SemiBold"

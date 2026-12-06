@@ -4,12 +4,22 @@ using LumaTranslate_WinUI.Services;
 using LumaTranslate_WinUI.ViewModels;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
 
 namespace LumaTranslate_WinUI.Views;
 
 public sealed partial class TranslatePage : Page
 {
+    private bool _resizingRegionsBox;
+    private double _regionsStartHeight;
+    private Win32WindowInterop.POINT _regionsDragStartPt;
+
+    private bool _resizingTranslationBox;
+    private double _translationStartHeight;
+    private Win32WindowInterop.POINT _translationDragStartPt;
+
     public MainViewModel ViewModel => App.ViewModel;
 
     public TranslatePage()
@@ -45,7 +55,6 @@ public sealed partial class TranslatePage : Page
             Enabled = true,
         };
 
-        // Let the user confirm/choose the region's source language & name right after dragging!
         CaptureRegionDto? confirmed = await RegionEditDialog.ShowAsync(
             XamlRoot,
             seed,
@@ -55,6 +64,14 @@ public sealed partial class TranslatePage : Page
         {
             ViewModel.DefaultNewRegionLanguage = confirmed.SourceLanguage;
             await ViewModel.AddOrUpdateRegionAsync(confirmed);
+        }
+    }
+
+    private async void EditorModeBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (App.MainWindowInstance is not null)
+        {
+            await App.MainWindowInstance.OpenLayoutEditorAsync();
         }
     }
 
@@ -90,20 +107,35 @@ public sealed partial class TranslatePage : Page
         await ViewModel.ToggleMonitoringAsync();
     }
 
+    private async void TranslateOnceBtn_Click(object sender, RoutedEventArgs e)
+    {
+        await ViewModel.TranslateOnceQuickAsync();
+    }
+
+    private async void InstantLowLatencyToggle_Click(object sender, RoutedEventArgs e)
+    {
+        await ViewModel.ToggleInstantLowLatencyQuickAsync();
+    }
+
     private void ShowOverlayToggle_Click(object sender, RoutedEventArgs e)
     {
         App.MainWindowInstance?.SetSubtitleOverlayVisibility(ShowOverlayToggle.IsChecked == true);
+    }
+
+    private async void ToggleOverlayBorderBtn_Click(object sender, RoutedEventArgs e)
+    {
+        await ViewModel.ToggleOverlayBorderQuickAsync();
+    }
+
+    private async void BilingualOverlayToggle_Click(object sender, RoutedEventArgs e)
+    {
+        await ViewModel.ToggleBilingualOverlayQuickAsync();
     }
 
     private async void MoveOverlayToggle_Click(object sender, RoutedEventArgs e)
     {
         bool nextAllowMove = !ViewModel.IsOverlayMoveMode;
         await ViewModel.SetOverlayMoveModeAsync(nextAllowMove);
-    }
-
-    private async void MoveOverlayQuickBtn_Click(object sender, RoutedEventArgs e)
-    {
-        await ViewModel.SetOverlayMoveModeAsync(allowMove: true);
     }
 
     private async void CycleOverlayThemeBtn_Click(object sender, RoutedEventArgs e)
@@ -124,6 +156,135 @@ public sealed partial class TranslatePage : Page
     private async void QuickTtsOverlapBtn_Click(object sender, RoutedEventArgs e)
     {
         await ViewModel.ToggleTtsOverlapPolicyQuickAsync();
+    }
+
+    private async void QuickTtsVoiceCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (QuickTtsVoiceCombo.SelectedItem is TtsModeOption selected
+            && !string.Equals(selected.Id, ViewModel.Settings.TtsExecutionMode, StringComparison.OrdinalIgnoreCase))
+        {
+            await ViewModel.SetTtsModeQuickAsync(selected.Id);
+        }
+    }
+
+    private void QuickGuideToggleBtn_Click(object sender, RoutedEventArgs e)
+    {
+        InlineQuickGuideCard.Visibility = QuickGuideToggleBtn.IsChecked == true
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    private void OpenFullGuideBtn_Click(object sender, RoutedEventArgs e)
+    {
+        App.MainWindowInstance?.NavigateToTab("guide");
+    }
+
+    private void PreviewFontMinusBtn_Click(object sender, RoutedEventArgs e)
+    {
+        ViewModel.AdjustPreviewFontSize(-2.0);
+    }
+
+    private void PreviewFontPlusBtn_Click(object sender, RoutedEventArgs e)
+    {
+        ViewModel.AdjustPreviewFontSize(2.0);
+    }
+
+    private void CopyCurrentTranslationBtn_Click(object sender, RoutedEventArgs e)
+    {
+        string text = ViewModel.CurrentVietnameseText;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return;
+        }
+        var pkg = new DataPackage();
+        pkg.SetText(text);
+        Clipboard.SetContent(pkg);
+        ViewModel.ShowBanner("📋 Đã sao chép câu bản dịch tiếng Việt vào bộ nhớ tạm!", isError: false);
+    }
+
+    private void ClearLiveLinesBtn_Click(object sender, RoutedEventArgs e)
+    {
+        ViewModel.ClearLiveLines();
+    }
+
+    // -------------------------------------------------------------------------
+    // Drag-to-Resize Splitter for OCR Regions Box Height
+    // -------------------------------------------------------------------------
+
+    private void RegionsSplitter_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(RegionsHeightSplitter).Properties.IsLeftButtonPressed
+            || !Win32WindowInterop.GetCursorPos(out _regionsDragStartPt))
+        {
+            return;
+        }
+        _resizingRegionsBox = true;
+        _regionsStartHeight = RegionsResizableHost.ActualHeight > 0 ? RegionsResizableHost.ActualHeight : RegionsResizableHost.Height;
+        RegionsHeightSplitter.CapturePointer(e.Pointer);
+        e.Handled = true;
+    }
+
+    private void RegionsSplitter_PointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_resizingRegionsBox || !Win32WindowInterop.GetCursorPos(out var cur))
+        {
+            return;
+        }
+        double scale = XamlRoot?.RasterizationScale ?? 1.0;
+        double deltaDip = (cur.Y - _regionsDragStartPt.Y) / Math.Max(scale, 0.5);
+        RegionsResizableHost.Height = Math.Clamp(_regionsStartHeight + deltaDip, 110.0, 540.0);
+        e.Handled = true;
+    }
+
+    private void RegionsSplitter_PointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_resizingRegionsBox)
+        {
+            return;
+        }
+        _resizingRegionsBox = false;
+        RegionsHeightSplitter.ReleasePointerCapture(e.Pointer);
+        e.Handled = true;
+    }
+
+    // -------------------------------------------------------------------------
+    // Drag-to-Resize Splitter for Live Translation Lines Viewer Box Height
+    // -------------------------------------------------------------------------
+
+    private void TranslationSplitter_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(TranslationHeightSplitter).Properties.IsLeftButtonPressed
+            || !Win32WindowInterop.GetCursorPos(out _translationDragStartPt))
+        {
+            return;
+        }
+        _resizingTranslationBox = true;
+        _translationStartHeight = TranslationViewerBox.ActualHeight > 0 ? TranslationViewerBox.ActualHeight : TranslationViewerBox.Height;
+        TranslationHeightSplitter.CapturePointer(e.Pointer);
+        e.Handled = true;
+    }
+
+    private void TranslationSplitter_PointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_resizingTranslationBox || !Win32WindowInterop.GetCursorPos(out var cur))
+        {
+            return;
+        }
+        double scale = XamlRoot?.RasterizationScale ?? 1.0;
+        double deltaDip = (cur.Y - _translationDragStartPt.Y) / Math.Max(scale, 0.5);
+        TranslationViewerBox.Height = Math.Clamp(_translationStartHeight + deltaDip, 185.0, 680.0);
+        e.Handled = true;
+    }
+
+    private void TranslationSplitter_PointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_resizingTranslationBox)
+        {
+            return;
+        }
+        _resizingTranslationBox = false;
+        TranslationHeightSplitter.ReleasePointerCapture(e.Pointer);
+        e.Handled = true;
     }
 
     private async void GrantConsentBtn_Click(object sender, RoutedEventArgs e)

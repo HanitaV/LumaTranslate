@@ -57,6 +57,47 @@ impl OcrStabilizer {
         }
     }
 
+    pub fn set_instant_mode(&mut self, instant: bool) {
+        self.config.required_confirmations = if instant { 1 } else { 2 };
+    }
+
+    /// Immediate single-frame observation for explicit user `TranslateOnce` ("Dịch ngay 1 lần")
+    /// — bypasses multi-frame confirmation delay and re-emits even static text already on screen.
+    pub fn observe_immediate(
+        &mut self,
+        region_id: &str,
+        raw_text: &str,
+        confidence: f32,
+    ) -> Option<StabilizedSubtitle> {
+        let trimmed = raw_text.trim();
+        if trimmed.is_empty() || confidence < self.config.min_confidence {
+            return None;
+        }
+        let norm = normalize_subtitle_text(trimmed);
+        if norm.is_empty() {
+            return None;
+        }
+        if let Some(overlay_norm) = &self.last_displayed_vietnamese_norm {
+            if norm == *overlay_norm || normalized_similarity(&norm, overlay_norm) >= 0.88 {
+                return None;
+            }
+        }
+        let state = self.regions.entry(region_id.to_string()).or_default();
+        state.next_sequence += 1;
+        let seq = state.next_sequence;
+        state.candidate_raw = trimmed.to_string();
+        state.candidate_norm = norm.clone();
+        state.confirmations = self.config.required_confirmations;
+        state.last_emitted_norm = Some(norm.clone());
+        Some(StabilizedSubtitle {
+            region_id: region_id.to_string(),
+            sequence: seq,
+            text: trimmed.to_string(),
+            normalized_text: norm,
+            stabilization_ms: 0,
+        })
+    }
+
     /// Record the currently displayed Vietnamese overlay text so that if WGC capture exclusion
     /// is unavailable on an older setup, the stabilizer refuses to re-OCR its own subtitle.
     pub fn set_displayed_overlay_text(&mut self, vietnamese_text: Option<&str>) {
@@ -202,6 +243,16 @@ impl OcrStabilizer {
                     && s.last_emitted_norm.as_ref() != Some(&s.candidate_norm)
             })
             .unwrap_or(false)
+    }
+
+    pub fn has_any_pending_candidate(&self) -> bool {
+        self.regions
+            .values()
+            .any(|s| {
+                !s.candidate_norm.is_empty()
+                    && s.confirmations < self.config.required_confirmations
+                    && s.last_emitted_norm.as_ref() != Some(&s.candidate_norm)
+            })
     }
 }
 
@@ -380,5 +431,26 @@ mod tests {
         let _ = stab.observe("r1", "Second line", 0.96);
         let after_region_reset = stab.observe("r1", "Second line", 0.96).unwrap();
         assert_eq!(after_region_reset.sequence, 4);
+    }
+
+    #[test]
+    fn instant_mode_and_observe_immediate_emit_with_zero_stabilization_delay() {
+        let mut stab = OcrStabilizer::new(StabilizerConfig::default());
+        stab.set_instant_mode(true);
+
+        let first = stab
+            .observe("r-fast", "Instant subtitle line", 0.95)
+            .expect("instant mode must emit on very first frame");
+        assert_eq!(first.sequence, 1);
+
+        // Repeated identical frame is still deduplicated during continuous monitoring
+        assert!(stab.observe("r-fast", "Instant subtitle line", 0.96).is_none());
+
+        // Manual one-shot `observe_immediate` emits immediately even on static screen
+        let manual = stab
+            .observe_immediate("r-fast", "Instant subtitle line", 0.96)
+            .expect("observe_immediate must emit immediately on user command");
+        assert_eq!(manual.sequence, 2);
+        assert_eq!(manual.stabilization_ms, 0);
     }
 }

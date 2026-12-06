@@ -1,7 +1,10 @@
-//! Supervised Python PaddleOCR PP-OCRv5 Mobile client over private framed binary/JSON stdio.
+//! Supervised Python PaddleOCR PP-OCRv5 Mobile client + Native Windows 10/11 OCR hybrid fallback.
 //! Enforces bounded queues, drops stale per-region frames, logs diagnostics from stderr,
-//! and automatically restarts crashed worker processes.
+//! and automatically restarts crashed or timed-out worker processes.
 
+pub mod win_ocr;
+
+use crate::win_ocr::WindowsMediaOcrClient;
 use async_trait::async_trait;
 use luma_core::{
     read_worker_frame, write_worker_frame, GpuTelemetry, OcrRecognitionOutput, WorkerRuntimeState,
@@ -85,6 +88,14 @@ impl SupervisedOcrClient {
     pub async fn initialize(&self) -> Result<(), OcrClientError> {
         let mut guard = self.io_lock.lock().await;
         self.spawn_and_init_locked(&mut guard, false).await
+    }
+
+    pub fn is_ready(&self) -> bool {
+        self.state.read().ready
+    }
+
+    pub fn python_exists(&self) -> bool {
+        self.config.python_exe.exists()
     }
 
     async fn spawn_and_init_locked(
@@ -358,6 +369,7 @@ impl OcrBackend for SupervisedOcrClient {
             Ok(out) => Ok(out),
             Err(OcrClientError::Ipc(e)) => {
                 tracing::warn!("OCR worker crashed or disconnected ({e}); restarting once");
+                self.state.write().ready = false;
                 self.spawn_and_init_locked(&mut guard, true).await?;
                 let running = guard.as_mut().unwrap();
                 self.send_ocr_once(
@@ -371,6 +383,16 @@ impl OcrBackend for SupervisedOcrClient {
                     bgra_bytes,
                 )
                 .await
+            }
+            Err(OcrClientError::Timeout) => {
+                // CRITICAL: A timed-out stdio frame read leaves an unread response in `stdout`!
+                // Kill the child immediately so future requests never read shifted/stale frames.
+                tracing::warn!("OCR worker timed out; killing child to prevent stdio pipe desync");
+                if let Some(mut stuck) = guard.take() {
+                    let _ = stuck.child.kill().await;
+                }
+                self.state.write().ready = false;
+                Err(OcrClientError::Timeout)
             }
             Err(other) => Err(other),
         }
@@ -396,5 +418,125 @@ impl OcrBackend for SupervisedOcrClient {
             let _ = running.child.kill().await;
         }
         self.state.write().ready = false;
+    }
+}
+
+/// Hybrid OCR engine combining high-accuracy `PaddleOCR PP-OCRv5` (CUDA/CPU) with zero-latency
+/// built-in `Windows.Media.Ocr` so subtitles are read immediately during cold-start (0s wait)
+/// and even in 100% Python-free Online Mode.
+pub struct HybridOcrClient {
+    paddle: Arc<SupervisedOcrClient>,
+    win_ocr: WindowsMediaOcrClient,
+}
+
+impl HybridOcrClient {
+    pub fn new(paddle: Arc<SupervisedOcrClient>) -> Self {
+        Self {
+            paddle,
+            win_ocr: WindowsMediaOcrClient::new(),
+        }
+    }
+
+    pub async fn initialize_paddle(&self) -> Result<(), OcrClientError> {
+        self.paddle.initialize().await
+    }
+}
+
+#[async_trait]
+impl OcrBackend for HybridOcrClient {
+    async fn recognize_bgra8(
+        &self,
+        region_id: &str,
+        sequence: u64,
+        source_language: &str,
+        width: u32,
+        height: u32,
+        stride: u32,
+        bgra_bytes: &[u8],
+    ) -> Result<OcrRecognitionOutput, OcrClientError> {
+        if self.paddle.is_ready() {
+            match self
+                .paddle
+                .recognize_bgra8(
+                    region_id,
+                    sequence,
+                    source_language,
+                    width,
+                    height,
+                    stride,
+                    bgra_bytes,
+                )
+                .await
+            {
+                Ok(out) => return Ok(out),
+                Err(err) => {
+                    tracing::warn!(
+                        "PaddleOCR failed ({err}); falling back immediately to native Windows.Media.Ocr"
+                    );
+                }
+            }
+        }
+
+        // While PaddleOCR is warming up at startup OR when running in zero-Python Online Mode,
+        // execute built-in Windows 10/11 OCR immediately without blocking!
+        if self.win_ocr.is_available() {
+            return self
+                .win_ocr
+                .recognize_bgra8(
+                    region_id,
+                    sequence,
+                    source_language,
+                    width,
+                    height,
+                    stride,
+                    bgra_bytes,
+                )
+                .await;
+        }
+
+        // Last resort if Windows OCR language pack is unavailable: wait for PaddleOCR
+        self.paddle
+            .recognize_bgra8(
+                region_id,
+                sequence,
+                source_language,
+                width,
+                height,
+                stride,
+                bgra_bytes,
+            )
+            .await
+    }
+
+    fn runtime_state(&self) -> WorkerRuntimeState {
+        let p_state = self.paddle.runtime_state();
+        if p_state.ready {
+            return p_state;
+        }
+
+        if self.win_ocr.is_available() {
+            let warming_paddle = self.paddle.python_exists() && p_state.last_error.is_none();
+            return WorkerRuntimeState {
+                ready: true,
+                execution_device: if warming_paddle {
+                    "windows-ocr-warming-paddle".to_string()
+                } else {
+                    "windows-ocr".to_string()
+                },
+                fallback_reason: p_state.last_error,
+                restart_count: p_state.restart_count,
+                last_error: None,
+            };
+        }
+
+        p_state
+    }
+
+    fn gpu_telemetry(&self) -> GpuTelemetry {
+        self.paddle.gpu_telemetry()
+    }
+
+    async fn shutdown(&self) {
+        self.paddle.shutdown().await;
     }
 }

@@ -955,3 +955,129 @@ async fn tts_overlap_wait_finish_waits_for_current_sentence_while_skip_interrupt
     coord.shutdown_all().await;
     let _ = std::fs::remove_file(&db_path);
 }
+
+#[tokio::test]
+async fn translate_once_and_instant_stabilization_mode_emit_on_single_frame() {
+    let db_path = std::env::temp_dir().join(format!("luma_int_6_{}.db", std::process::id()));
+    let _ = std::fs::remove_file(&db_path);
+    let store = Arc::new(LumaStore::open_at_path(db_path.clone(), 32).unwrap());
+
+    let capturer = Arc::new(ScriptedCapturer::new());
+    let ocr = Arc::new(ScriptedOcrBackend::new());
+    let cloud = Arc::new(ControlledCloudProvider::new());
+    let translator = Arc::new(CloudTranslationManager::new(Arc::clone(&store)));
+    translator.register_custom_provider(TranslationProviderKind::Edge, cloud);
+    let tts = Arc::new(RecordingTtsMock::new());
+
+    ocr.map_seed(20, "Hello! Welcome back.", "en");
+    ocr.map_seed(40, "다시 만나서 반가워요.", "ko");
+
+    let (events_tx, mut events_rx) = broadcast::channel(64);
+    let coord = PipelineCoordinator::new(
+        Arc::clone(&store),
+        capturer.clone(),
+        ocr,
+        translator,
+        tts,
+        events_tx,
+        CancellationToken::new(),
+        None,
+    );
+    let adapter = CoordinatorIpcAdapter(Arc::clone(&coord));
+
+    let mut fast_settings = AppSettings {
+        monitoring_interval_ms: 50,
+        instant_stabilization: true,
+        cloud_consent_granted: true,
+        tts_enabled: true,
+        ..Default::default()
+    };
+    fast_settings.overlay.show_border = false;
+    fast_settings.overlay.show_original_text = true;
+
+    let save_resp = adapter
+        .handle_request(IpcRequest::UpdateSettings {
+            request_id: 1,
+            settings: fast_settings,
+        })
+        .await;
+    if let IpcServerMessage::Response {
+        ok,
+        state: Some(s),
+        ..
+    } = save_resp
+    {
+        assert!(ok);
+        assert!(s.settings.instant_stabilization);
+        assert_eq!(s.settings.monitoring_interval_ms, 50);
+        assert!(!s.settings.overlay.show_border);
+        assert!(s.settings.overlay.show_original_text);
+    } else {
+        panic!("Expected UpdateSettings state snapshot");
+    }
+
+    adapter
+        .handle_request(IpcRequest::UpsertRegion {
+            request_id: 2,
+            region: CaptureRegion {
+                id: "r-fast".into(),
+                name: "Vùng siêu tốc".into(),
+                monitor_id: "mon-primary".into(),
+                x: 80,
+                y: 680,
+                width: 640,
+                height: 110,
+                dpi_scale: 1.0,
+                source_language: "auto".into(),
+                enabled: true,
+            },
+        })
+        .await;
+
+    // 1. One-shot `TranslateOnce` without StartMonitoring — only ONE frame queued!
+    capturer.push_frame_seed("r-fast", 20);
+    let once_resp = adapter
+        .handle_request(IpcRequest::TranslateOnce { request_id: 3 })
+        .await;
+    match once_resp {
+        IpcServerMessage::Response { ok, .. } => assert!(ok),
+        other => panic!("Unexpected TranslateOnce response: {other:?}"),
+    }
+
+    let mut got_once = None;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while got_once.is_none() && tokio::time::Instant::now() < deadline {
+        if let Ok(Ok(IpcServerMessage::SubtitleUpdated { subtitle })) =
+            tokio::time::timeout(Duration::from_millis(150), events_rx.recv()).await
+        {
+            got_once = Some(subtitle);
+        }
+    }
+    let once_sub = got_once.expect("TranslateOnce must emit subtitle from a single frame");
+    assert_eq!(once_sub.vietnamese_text, "Xin chào! Chào mừng quay trở lại.");
+    assert_eq!(once_sub.latencies.stabilization_ms, 0);
+
+    // 2. Continuous monitoring with `instant_stabilization = true`: single frame (seed 40 -> blank 0) must emit!
+    capturer.push_frame_seed("r-fast", 40);
+    capturer.push_frame_seed("r-fast", 0);
+    adapter
+        .handle_request(IpcRequest::StartMonitoring { request_id: 4 })
+        .await;
+
+    let mut got_instant = None;
+    let deadline2 = tokio::time::Instant::now() + Duration::from_secs(2);
+    while got_instant.is_none() && tokio::time::Instant::now() < deadline2 {
+        if let Ok(Ok(IpcServerMessage::SubtitleUpdated { subtitle })) =
+            tokio::time::timeout(Duration::from_millis(150), events_rx.recv()).await
+        {
+            got_instant = Some(subtitle);
+        }
+    }
+    assert_eq!(
+        got_instant.expect("Instant mode must emit single-frame subtitle").vietnamese_text,
+        "Rất vui được gặp lại bạn."
+    );
+
+    coord.shutdown_all().await;
+    let _ = std::fs::remove_file(&db_path);
+}

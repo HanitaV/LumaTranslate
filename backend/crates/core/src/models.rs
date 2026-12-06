@@ -145,6 +145,8 @@ pub struct OverlaySettings {
     pub background_opacity: f64,
     pub show_border: bool,
     pub text_color: String,
+    #[serde(default)]
+    pub show_original_text: bool,
 }
 
 impl Default for OverlaySettings {
@@ -161,6 +163,7 @@ impl Default for OverlaySettings {
             background_opacity: 0.78,
             show_border: true,
             text_color: "white".to_string(),
+            show_original_text: false,
         }
     }
 }
@@ -191,6 +194,8 @@ impl Default for ProviderCredentials {
 #[serde(default)]
 pub struct AppSettings {
     pub monitoring_interval_ms: u64,
+    #[serde(default)]
+    pub instant_stabilization: bool,
     pub active_provider: TranslationProviderKind,
     pub fallback_providers: Vec<TranslationProviderKind>,
     pub credentials: ProviderCredentials,
@@ -208,7 +213,8 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
-            monitoring_interval_ms: 200, // 5 checks/sec default (within 4-6 Hz target)
+            monitoring_interval_ms: 100, // 10 checks/sec low-latency default (FrameDiff skips static frames in <0.1ms)
+            instant_stabilization: false,
             active_provider: TranslationProviderKind::Edge,
             fallback_providers: vec![TranslationProviderKind::MyMemory],
             credentials: ProviderCredentials::default(),

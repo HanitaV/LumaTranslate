@@ -6,6 +6,7 @@ using LumaTranslate_WinUI.Views;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Windows.Graphics;
+using WinRT.Interop;
 
 namespace LumaTranslate_WinUI;
 
@@ -13,9 +14,11 @@ public sealed partial class MainWindow : Window
 {
     public MainViewModel ViewModel => App.ViewModel;
     private SubtitleOverlayWindow? _overlayWindow;
+    private GlobalHotkeyManager? _hotkeyManager;
     private (ulong Hwnd, bool CaptureExcluded, int X, int Y, uint Width, uint Height)? _lastRegisteredOverlay;
     private CancellationTokenSource? _overlayBoundsDebounceCts;
     private bool _mainShellStarted;
+    private bool _editorOpen;
     private bool _shuttingDown;
     private bool _uninstalling;
 
@@ -123,6 +126,8 @@ public sealed partial class MainWindow : Window
 
                     DispatcherQueue.TryEnqueue(() =>
                     {
+                        _hotkeyManager?.Dispose();
+                        _hotkeyManager = null;
                         _overlayWindow?.Close();
                         _overlayWindow = null;
                     });
@@ -174,6 +179,11 @@ public sealed partial class MainWindow : Window
                 _ = App.ViewModel.SetOverlayMoveModeAsync(allowMove: false);
             };
 
+            _overlayWindow.BorderToggleRequestedByUser += () =>
+            {
+                _ = App.ViewModel.ToggleOverlayBorderQuickAsync();
+            };
+
             _overlayWindow.ThemeCycleRequestedByUser += nextTheme =>
             {
                 _ = App.ViewModel.SetOverlayThemeQuickAsync(nextTheme);
@@ -181,12 +191,18 @@ public sealed partial class MainWindow : Window
 
             App.ViewModel.SubtitleChangedForOverlay += sub =>
             {
-                _overlayWindow?.UpdateSubtitleText(sub.VietnameseText);
-                if (App.ViewModel.OverlayVisible)
+                _overlayWindow?.UpdateSubtitleText(sub.VietnameseText, sub.OriginalText);
+                if (App.ViewModel.OverlayVisible && !_editorOpen)
                 {
                     _overlayWindow?.ShowWithoutStealingFocus();
                 }
             };
+
+            nint mainHwnd = WindowNative.GetWindowHandle(this);
+            _hotkeyManager = new GlobalHotkeyManager(mainHwnd, hotkeyId =>
+            {
+                DispatcherQueue.TryEnqueue(() => HandleGlobalHotkey(hotkeyId));
+            });
 
             App.ViewModel.OverlaySettingsChanged += settings =>
             {
@@ -223,13 +239,82 @@ public sealed partial class MainWindow : Window
     public void SetSubtitleOverlayVisibility(bool visible)
     {
         App.ViewModel.OverlayVisible = visible;
-        if (visible)
+        if (visible && !_editorOpen)
         {
             _overlayWindow?.ShowWithoutStealingFocus();
         }
         else
         {
             _overlayWindow?.HideOverlay();
+        }
+    }
+
+    public async Task OpenLayoutEditorAsync()
+    {
+        if (_editorOpen || _shuttingDown || _uninstalling)
+        {
+            return;
+        }
+
+        _editorOpen = true;
+        _overlayWindow?.HideOverlay();
+        try
+        {
+            var editor = new LayoutEditorWindow(
+                App.ViewModel.Regions.Select(r => r.Dto),
+                App.ViewModel.Settings.Overlay,
+                App.ViewModel.Monitors);
+
+            LayoutEditorResult result = await editor.EditLayoutAsync();
+            if (result.Saved)
+            {
+                await App.ViewModel.ApplyLayoutEditorChangesAsync(result);
+            }
+        }
+        finally
+        {
+            _editorOpen = false;
+            if (App.ViewModel.OverlayVisible)
+            {
+                _overlayWindow?.ShowWithoutStealingFocus();
+            }
+        }
+    }
+
+    public void NavigateToTab(string tag)
+    {
+        foreach (object menuObj in ShellNav.MenuItems)
+        {
+            if (menuObj is NavigationViewItem navItem
+                && string.Equals(navItem.Tag as string, tag, StringComparison.OrdinalIgnoreCase))
+            {
+                ShellNav.SelectedItem = navItem;
+                return;
+            }
+        }
+    }
+
+    private void HandleGlobalHotkey(int hotkeyId)
+    {
+        if (_shuttingDown || _uninstalling || ShellNav.Visibility != Visibility.Visible)
+        {
+            return;
+        }
+
+        switch (hotkeyId)
+        {
+            case Win32WindowInterop.HOTKEY_ID_TOGGLE_TRANSLATE:
+                _ = App.ViewModel.ToggleMonitoringAsync();
+                break;
+            case Win32WindowInterop.HOTKEY_ID_TRANSLATE_ONCE:
+                _ = App.ViewModel.TranslateOnceQuickAsync();
+                break;
+            case Win32WindowInterop.HOTKEY_ID_EDITOR_MODE:
+                _ = OpenLayoutEditorAsync();
+                break;
+            case Win32WindowInterop.HOTKEY_ID_TOGGLE_BORDER:
+                _ = App.ViewModel.ToggleOverlayBorderQuickAsync();
+                break;
         }
     }
 
@@ -355,6 +440,8 @@ public sealed partial class MainWindow : Window
         _overlayBoundsDebounceCts?.Dispose();
         _overlayBoundsDebounceCts = null;
 
+        _hotkeyManager?.Dispose();
+        _hotkeyManager = null;
         _overlayWindow?.Close();
         _overlayWindow = null;
 
@@ -383,6 +470,7 @@ public sealed partial class MainWindow : Window
             {
                 "history" => typeof(HistoryPage),
                 "settings" => typeof(SettingsPage),
+                "guide" => typeof(HelpGuidePage),
                 _ => typeof(TranslatePage),
             };
             if (ContentFrame.CurrentSourcePageType != targetPage)
@@ -406,6 +494,8 @@ public sealed partial class MainWindow : Window
             _overlayBoundsDebounceCts?.Cancel();
             _overlayBoundsDebounceCts?.Dispose();
             _overlayBoundsDebounceCts = null;
+            _hotkeyManager?.Dispose();
+            _hotkeyManager = null;
             _overlayWindow?.Close();
             _overlayWindow = null;
             await App.ViewModel.ShutdownAsync();

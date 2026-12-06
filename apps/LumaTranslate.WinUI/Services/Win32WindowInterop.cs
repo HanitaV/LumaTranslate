@@ -39,7 +39,21 @@ internal static partial class Win32WindowInterop
     public const int SM_CYVIRTUALSCREEN = 79;
 
     public const uint WM_NCLBUTTONDOWN = 0x00A1;
+    public const uint WM_HOTKEY = 0x0312;
     public const nint HTCAPTION = 2;
+
+    public const uint MOD_ALT = 0x0001;
+    public const uint MOD_NOREPEAT = 0x4000;
+
+    public const int HOTKEY_ID_TOGGLE_TRANSLATE = 9001;
+    public const int HOTKEY_ID_TRANSLATE_ONCE = 9002;
+    public const int HOTKEY_ID_EDITOR_MODE = 9003;
+    public const int HOTKEY_ID_TOGGLE_BORDER = 9004;
+
+    public const uint VK_B = 0x42;
+    public const uint VK_D = 0x44;
+    public const uint VK_E = 0x45;
+    public const uint VK_S = 0x53;
 
     private const uint DWM_BB_ENABLE = 0x00000001;
     private const uint DWM_BB_BLURREGION = 0x00000002;
@@ -109,6 +123,27 @@ internal static partial class Win32WindowInterop
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool GetCursorPos(out POINT lpPoint);
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool RegisterHotKey(nint hWnd, int id, uint fsModifiers, uint vk);
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool UnregisterHotKey(nint hWnd, int id);
+
+    public delegate nint SubclassProcDelegate(nint hWnd, uint uMsg, nint wParam, nint lParam, nuint uIdSubclass, nuint dwRefData);
+
+    [LibraryImport("comctl32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool SetWindowSubclass(nint hWnd, SubclassProcDelegate pfnSubclass, nuint uIdSubclass, nuint dwRefData);
+
+    [LibraryImport("comctl32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool RemoveWindowSubclass(nint hWnd, SubclassProcDelegate pfnSubclass, nuint uIdSubclass);
+
+    [LibraryImport("comctl32.dll")]
+    public static partial nint DefSubclassProc(nint hWnd, uint uMsg, nint wParam, nint lParam);
 
     [LibraryImport("dwmapi.dll")]
     private static partial int DwmEnableBlurBehindWindow(nint hWnd, ref DWM_BLURBEHIND pBlurBehind);
@@ -215,5 +250,72 @@ internal static partial class Win32WindowInterop
         int w = Math.Max(GetSystemMetrics(SM_CXVIRTUALSCREEN), 800);
         int h = Math.Max(GetSystemMetrics(SM_CYVIRTUALSCREEN), 600);
         return (x, y, w, h);
+    }
+}
+
+internal sealed class GlobalHotkeyManager : IDisposable
+{
+    private const nuint SubclassId = 0x4C554D41;
+    private readonly nint _hwnd;
+    private readonly Win32WindowInterop.SubclassProcDelegate _subclassDelegate;
+    private readonly Action<int> _onHotkeyPressed;
+    private readonly List<int> _registeredIds = [];
+    private bool _disposed;
+
+    public GlobalHotkeyManager(nint hwnd, Action<int> onHotkeyPressed)
+    {
+        _hwnd = hwnd;
+        _onHotkeyPressed = onHotkeyPressed;
+        _subclassDelegate = SubclassWndProc;
+
+        if (_hwnd != 0)
+        {
+            _ = Win32WindowInterop.SetWindowSubclass(_hwnd, _subclassDelegate, SubclassId, 0);
+            TryRegister(Win32WindowInterop.HOTKEY_ID_TOGGLE_TRANSLATE, Win32WindowInterop.MOD_ALT | Win32WindowInterop.MOD_NOREPEAT, Win32WindowInterop.VK_S);
+            TryRegister(Win32WindowInterop.HOTKEY_ID_TRANSLATE_ONCE, Win32WindowInterop.MOD_ALT | Win32WindowInterop.MOD_NOREPEAT, Win32WindowInterop.VK_D);
+            TryRegister(Win32WindowInterop.HOTKEY_ID_EDITOR_MODE, Win32WindowInterop.MOD_ALT | Win32WindowInterop.MOD_NOREPEAT, Win32WindowInterop.VK_E);
+            TryRegister(Win32WindowInterop.HOTKEY_ID_TOGGLE_BORDER, Win32WindowInterop.MOD_ALT | Win32WindowInterop.MOD_NOREPEAT, Win32WindowInterop.VK_B);
+        }
+    }
+
+    public IReadOnlyList<int> RegisteredHotkeyIds => _registeredIds;
+
+    private void TryRegister(int id, uint modifiers, uint vk)
+    {
+        if (Win32WindowInterop.RegisterHotKey(_hwnd, id, modifiers, vk))
+        {
+            _registeredIds.Add(id);
+        }
+    }
+
+    private nint SubclassWndProc(nint hWnd, uint uMsg, nint wParam, nint lParam, nuint uIdSubclass, nuint dwRefData)
+    {
+        if (uMsg == Win32WindowInterop.WM_HOTKEY)
+        {
+            int hotkeyId = (int)wParam;
+            _onHotkeyPressed(hotkeyId);
+            return 0;
+        }
+        return Win32WindowInterop.DefSubclassProc(hWnd, uMsg, wParam, lParam);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+        _disposed = true;
+
+        if (_hwnd != 0)
+        {
+            foreach (int id in _registeredIds)
+            {
+                _ = Win32WindowInterop.UnregisterHotKey(_hwnd, id);
+            }
+            _registeredIds.Clear();
+            _ = Win32WindowInterop.RemoveWindowSubclass(_hwnd, _subclassDelegate, SubclassId);
+        }
+        GC.KeepAlive(_subclassDelegate);
     }
 }

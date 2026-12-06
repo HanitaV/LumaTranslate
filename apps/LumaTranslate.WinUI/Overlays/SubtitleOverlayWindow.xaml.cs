@@ -1,8 +1,8 @@
 using LumaTranslate_WinUI.Services;
-using Microsoft.UI;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.Graphics;
@@ -45,13 +45,17 @@ public sealed partial class SubtitleOverlayWindow : Window
     ];
 
     private readonly nint _hwnd;
+    private OverlaySettingsDto _lastSettings = new();
     private bool _lockedClickThrough;
     private bool _captureExcluded;
     private bool _isApplyingSettings;
+    private bool _isPointerHovering;
     private string _currentTheme = "classic_dark";
+    private string _lastOriginalText = string.Empty;
 
     private bool _isDraggingMove;
-    private bool _isDraggingResize;
+    private string? _activeResizeTag;
+    private FrameworkElement? _capturedResizeElement;
     private Win32WindowInterop.POINT _dragStartCursor;
     private PointInt32 _dragStartPos;
     private SizeInt32 _dragStartSize;
@@ -61,6 +65,7 @@ public sealed partial class SubtitleOverlayWindow : Window
 
     public event Action<int, int, uint, uint>? BoundsChangedByUser;
     public event Action? LockRequestedByUser;
+    public event Action? BorderToggleRequestedByUser;
     public event Action<string>? ThemeCycleRequestedByUser;
 
     public SubtitleOverlayWindow()
@@ -88,7 +93,12 @@ public sealed partial class SubtitleOverlayWindow : Window
         _isApplyingSettings = true;
         try
         {
+            _lastSettings = settings.Clone();
             _lockedClickThrough = settings.LockedClickThrough;
+            if (_lockedClickThrough)
+            {
+                _isPointerHovering = false;
+            }
             _currentTheme = string.IsNullOrWhiteSpace(settings.Theme) ? "classic_dark" : settings.Theme.Trim().ToLowerInvariant();
 
             double fontSize = Math.Clamp(settings.FontSize, 14.0, 56.0);
@@ -97,16 +107,18 @@ public sealed partial class SubtitleOverlayWindow : Window
             OutlineBottomRight.FontSize = fontSize;
             OutlineTopRight.FontSize = fontSize;
             OutlineBottomLeft.FontSize = fontSize;
+            OriginalSubtitleText.FontSize = Math.Clamp(Math.Round(fontSize * 0.66), 12.0, 32.0);
 
-            DragToolbar.Visibility = _lockedClickThrough ? Visibility.Collapsed : Visibility.Visible;
-            ResizeGrip.Visibility = _lockedClickThrough ? Visibility.Collapsed : Visibility.Visible;
+            ToggleBorderInlineBtn.Content = settings.ShowBorder ? "🖼️ Ẩn khung rìa" : "🖼️ Hiện khung rìa";
+            RefreshOriginalBadgeVisibility();
+
             OuterHitSurface.Background = new SolidColorBrush(
-                _lockedClickThrough ? Color.FromArgb(0x00, 0, 0, 0) : Color.FromArgb(0x03, 0, 0, 0));
+                _lockedClickThrough ? Color.FromArgb(0x00, 0, 0, 0) : Color.FromArgb(0x02, 0, 0, 0));
 
-            ApplyVisualTheme(settings);
+            RefreshInteractiveChromeAndTheme();
 
-            int targetW = (int)Math.Clamp(settings.Width, 320u, 3840u);
-            int targetH = (int)Math.Clamp(settings.Height, 80u, 900u);
+            int targetW = (int)Math.Clamp(settings.Width, 260u, 3840u);
+            int targetH = (int)Math.Clamp(settings.Height, 68u, 900u);
             PointInt32 curPos = AppWindow.Position;
             SizeInt32 curSize = AppWindow.Size;
             if (curPos.X != settings.X || curPos.Y != settings.Y || curSize.Width != targetW || curSize.Height != targetH)
@@ -126,7 +138,23 @@ public sealed partial class SubtitleOverlayWindow : Window
         }
     }
 
-    private void ApplyVisualTheme(OverlaySettingsDto settings)
+    private void RefreshInteractiveChromeAndTheme()
+    {
+        bool showEditChrome = !_lockedClickThrough
+            && (_isPointerHovering || _isDraggingMove || !string.IsNullOrEmpty(_activeResizeTag));
+
+        DragToolbar.Visibility = _lockedClickThrough ? Visibility.Collapsed : Visibility.Visible;
+        DragToolbar.Opacity = showEditChrome ? 1.0 : 0.0;
+        DragToolbar.IsHitTestVisible = showEditChrome;
+
+        ResizeHandlesLayer.Visibility = _lockedClickThrough ? Visibility.Collapsed : Visibility.Visible;
+        ResizeHandlesLayer.Opacity = showEditChrome ? 1.0 : 0.0;
+        ResizeHandlesLayer.IsHitTestVisible = !_lockedClickThrough;
+
+        ApplyVisualTheme(_lastSettings, showEditChrome);
+    }
+
+    private void ApplyVisualTheme(OverlaySettingsDto settings, bool showEditChrome)
     {
         double bgOpacity = Math.Clamp(settings.BackgroundOpacity, 0.0, 1.0);
         byte bgAlpha = (byte)Math.Clamp(Math.Round(bgOpacity * 255.0), 0.0, 255.0);
@@ -138,23 +166,26 @@ public sealed partial class SubtitleOverlayWindow : Window
         switch (_currentTheme)
         {
             case "transparent_clean":
-                // Zero dark box around subtitle — pure floating outlined text!
                 OverlayRoot.Background = new SolidColorBrush(
-                    _lockedClickThrough ? Color.FromArgb(0x00, 0, 0, 0) : Color.FromArgb(0x18, 0x0F, 0x17, 0x2A));
+                    showEditChrome ? Color.FromArgb(0x22, 0x0F, 0x17, 0x2A) : Color.FromArgb(0x00, 0, 0, 0));
                 OverlayRoot.BorderBrush = new SolidColorBrush(
-                    _lockedClickThrough ? Color.FromArgb(0x00, 0, 0, 0) : Color.FromArgb(0x88, 0x38, 0xBD, 0xF8));
-                OverlayRoot.BorderThickness = _lockedClickThrough ? new Thickness(0) : new Thickness(1.5);
+                    showEditChrome ? Color.FromArgb(0xAA, 0x38, 0xBD, 0xF8) : Color.FromArgb(0x00, 0, 0, 0));
+                OverlayRoot.BorderThickness = showEditChrome ? new Thickness(1.5) : new Thickness(0);
                 OverlayRoot.CornerRadius = new CornerRadius(12);
                 DecorAccentsLayer.Visibility = Visibility.Collapsed;
-                SetOutlineColor(Color.FromArgb(0xF2, 0x05, 0x07, 0x0B));
+                SetOutlineColor(Color.FromArgb(0xF4, 0x05, 0x07, 0x0B));
                 break;
 
             case "anime_cute":
                 byte animeAlpha = bgAlpha == 0 ? (byte)0x00 : Math.Max(bgAlpha, (byte)0x78);
                 OverlayRoot.Background = new SolidColorBrush(Color.FromArgb(animeAlpha, 0x2A, 0x16, 0x30));
                 OverlayRoot.BorderBrush = new SolidColorBrush(
-                    showBorder ? Color.FromArgb(0xEE, 0xF4, 0x72, 0xB6) : Color.FromArgb(0x00, 0, 0, 0));
-                OverlayRoot.BorderThickness = showBorder ? new Thickness(2.5) : new Thickness(0);
+                    showBorder
+                        ? Color.FromArgb(0xEE, 0xF4, 0x72, 0xB6)
+                        : (showEditChrome ? Color.FromArgb(0x99, 0x38, 0xBD, 0xF8) : Color.FromArgb(0x00, 0, 0, 0)));
+                OverlayRoot.BorderThickness = showBorder
+                    ? new Thickness(2.5)
+                    : (showEditChrome ? new Thickness(1.5) : new Thickness(0));
                 OverlayRoot.CornerRadius = new CornerRadius(20);
                 DecorAccentsLayer.Visibility = showBorder ? Visibility.Visible : Visibility.Collapsed;
                 DecorLeftBadge.Background = new SolidColorBrush(Color.FromArgb(0xE6, 0xEC, 0x48, 0x99));
@@ -170,8 +201,12 @@ public sealed partial class SubtitleOverlayWindow : Window
                 byte cyberAlpha = bgAlpha == 0 ? (byte)0x00 : Math.Max(bgAlpha, (byte)0x70);
                 OverlayRoot.Background = new SolidColorBrush(Color.FromArgb(cyberAlpha, 0x09, 0x11, 0x22));
                 OverlayRoot.BorderBrush = new SolidColorBrush(
-                    showBorder ? Color.FromArgb(0xF0, 0x22, 0xD3, 0xEE) : Color.FromArgb(0x00, 0, 0, 0));
-                OverlayRoot.BorderThickness = showBorder ? new Thickness(2) : new Thickness(0);
+                    showBorder
+                        ? Color.FromArgb(0xF0, 0x22, 0xD3, 0xEE)
+                        : (showEditChrome ? Color.FromArgb(0x99, 0x38, 0xBD, 0xF8) : Color.FromArgb(0x00, 0, 0, 0)));
+                OverlayRoot.BorderThickness = showBorder
+                    ? new Thickness(2)
+                    : (showEditChrome ? new Thickness(1.5) : new Thickness(0));
                 OverlayRoot.CornerRadius = new CornerRadius(8);
                 DecorAccentsLayer.Visibility = showBorder ? Visibility.Visible : Visibility.Collapsed;
                 DecorLeftBadge.Background = new SolidColorBrush(Color.FromArgb(0xDD, 0x02, 0x84, 0xC7));
@@ -186,10 +221,10 @@ public sealed partial class SubtitleOverlayWindow : Window
             case "cinema_gold":
                 OverlayRoot.Background = new SolidColorBrush(Color.FromArgb((byte)(bgAlpha * 0.55), 0x0A, 0x0A, 0x0C));
                 OverlayRoot.BorderBrush = new SolidColorBrush(
-                    !_lockedClickThrough
-                        ? Color.FromArgb(0xAA, 0xFA, 0xCC, 0x15)
-                        : (showBorder ? Color.FromArgb(0x40, 0xFA, 0xCC, 0x15) : Color.FromArgb(0x00, 0, 0, 0)));
-                OverlayRoot.BorderThickness = (showBorder || !_lockedClickThrough) ? new Thickness(1) : new Thickness(0);
+                    showEditChrome
+                        ? Color.FromArgb(0xBB, 0xFA, 0xCC, 0x15)
+                        : (showBorder ? Color.FromArgb(0x55, 0xFA, 0xCC, 0x15) : Color.FromArgb(0x00, 0, 0, 0)));
+                OverlayRoot.BorderThickness = (showBorder || showEditChrome) ? new Thickness(1.2) : new Thickness(0);
                 OverlayRoot.CornerRadius = new CornerRadius(10);
                 DecorAccentsLayer.Visibility = Visibility.Collapsed;
                 SetOutlineColor(Color.FromArgb(0xF5, 0x00, 0x00, 0x00));
@@ -198,15 +233,15 @@ public sealed partial class SubtitleOverlayWindow : Window
             default: // classic_dark
                 OverlayRoot.Background = new SolidColorBrush(Color.FromArgb(bgAlpha, 0x14, 0x18, 0x21));
                 OverlayRoot.BorderBrush = new SolidColorBrush(
-                    !_lockedClickThrough
-                        ? Color.FromArgb(0xEE, 0x38, 0xBD, 0xF8)
+                    showEditChrome
+                        ? Color.FromArgb(0xDD, 0x38, 0xBD, 0xF8)
                         : (showBorder ? Color.FromArgb(0x50, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x00, 0, 0, 0)));
-                OverlayRoot.BorderThickness = !_lockedClickThrough
-                    ? new Thickness(2)
+                OverlayRoot.BorderThickness = showEditChrome
+                    ? new Thickness(1.5)
                     : (showBorder ? new Thickness(1) : new Thickness(0));
                 OverlayRoot.CornerRadius = new CornerRadius(12);
                 DecorAccentsLayer.Visibility = Visibility.Collapsed;
-                SetOutlineColor(Color.FromArgb(0xDD, 0x05, 0x07, 0x0B));
+                SetOutlineColor(Color.FromArgb(0xE8, 0x05, 0x07, 0x0B));
                 break;
         }
     }
@@ -256,7 +291,7 @@ public sealed partial class SubtitleOverlayWindow : Window
         Win32WindowInterop.ShowWindow(_hwnd, Win32WindowInterop.SW_HIDE);
     }
 
-    public void UpdateSubtitleText(string vietnameseText)
+    public void UpdateSubtitleText(string vietnameseText, string? originalText = null)
     {
         string value = string.IsNullOrWhiteSpace(vietnameseText) ? string.Empty : vietnameseText;
         VietnameseSubtitleText.Text = value;
@@ -264,6 +299,24 @@ public sealed partial class SubtitleOverlayWindow : Window
         OutlineBottomRight.Text = value;
         OutlineTopRight.Text = value;
         OutlineBottomLeft.Text = value;
+
+        if (originalText is not null)
+        {
+            _lastOriginalText = originalText.Trim();
+            OriginalSubtitleText.Text = _lastOriginalText;
+        }
+        RefreshOriginalBadgeVisibility();
+    }
+
+    private void RefreshOriginalBadgeVisibility()
+    {
+        bool showOrig = _lastSettings.ShowOriginalText && !string.IsNullOrWhiteSpace(_lastOriginalText);
+        OriginalSubtitleBadge.Visibility = showOrig ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ToggleBorderInlineBtn_Click(object sender, RoutedEventArgs e)
+    {
+        BorderToggleRequestedByUser?.Invoke();
     }
 
     private void CycleThemeBtn_Click(object sender, RoutedEventArgs e)
@@ -282,23 +335,23 @@ public sealed partial class SubtitleOverlayWindow : Window
     {
         if (!_lockedClickThrough)
         {
-            DragToolbar.Opacity = 1.0;
-            ResizeGrip.Opacity = 1.0;
+            _isPointerHovering = true;
+            RefreshInteractiveChromeAndTheme();
         }
     }
 
     private void OuterHitSurface_PointerExited(object sender, PointerRoutedEventArgs e)
     {
-        if (!_lockedClickThrough && !_isDraggingMove && !_isDraggingResize)
+        if (!_lockedClickThrough)
         {
-            DragToolbar.Opacity = 0.78;
-            ResizeGrip.Opacity = 0.78;
+            _isPointerHovering = false;
+            RefreshInteractiveChromeAndTheme();
         }
     }
 
     private void OverlayRoot_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (_lockedClickThrough || _isDraggingResize)
+        if (_lockedClickThrough || !string.IsNullOrEmpty(_activeResizeTag))
         {
             return;
         }
@@ -313,6 +366,7 @@ public sealed partial class SubtitleOverlayWindow : Window
         _dragStartPos = AppWindow.Position;
         _isDraggingMove = true;
         OuterHitSurface.CapturePointer(e.Pointer);
+        RefreshInteractiveChromeAndTheme();
         e.Handled = true;
     }
 
@@ -340,17 +394,18 @@ public sealed partial class SubtitleOverlayWindow : Window
         }
         _isDraggingMove = false;
         OuterHitSurface.ReleasePointerCapture(e.Pointer);
+        RefreshInteractiveChromeAndTheme();
         NotifyCurrentBounds();
         e.Handled = true;
     }
 
-    private void ResizeGrip_PointerPressed(object sender, PointerRoutedEventArgs e)
+    private void ResizeHandle_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (_lockedClickThrough)
+        if (_lockedClickThrough || sender is not FrameworkElement handle || handle.Tag is not string dirTag)
         {
             return;
         }
-        if (!e.GetCurrentPoint(ResizeGrip).Properties.IsLeftButtonPressed)
+        if (!e.GetCurrentPoint(handle).Properties.IsLeftButtonPressed)
         {
             return;
         }
@@ -360,14 +415,16 @@ public sealed partial class SubtitleOverlayWindow : Window
         }
         _dragStartPos = AppWindow.Position;
         _dragStartSize = AppWindow.Size;
-        _isDraggingResize = true;
-        ResizeGrip.CapturePointer(e.Pointer);
+        _activeResizeTag = dirTag;
+        _capturedResizeElement = handle;
+        handle.CapturePointer(e.Pointer);
+        RefreshInteractiveChromeAndTheme();
         e.Handled = true;
     }
 
-    private void ResizeGrip_PointerMoved(object sender, PointerRoutedEventArgs e)
+    private void ResizeHandle_PointerMoved(object sender, PointerRoutedEventArgs e)
     {
-        if (!_isDraggingResize || _lockedClickThrough)
+        if (string.IsNullOrEmpty(_activeResizeTag) || _lockedClickThrough)
         {
             return;
         }
@@ -375,20 +432,52 @@ public sealed partial class SubtitleOverlayWindow : Window
         {
             return;
         }
-        int newW = Math.Clamp(_dragStartSize.Width + (cur.X - _dragStartCursor.X), 320, 3840);
-        int newH = Math.Clamp(_dragStartSize.Height + (cur.Y - _dragStartCursor.Y), 80, 900);
-        AppWindow.MoveAndResize(new RectInt32(_dragStartPos.X, _dragStartPos.Y, newW, newH));
+
+        int dx = cur.X - _dragStartCursor.X;
+        int dy = cur.Y - _dragStartCursor.Y;
+
+        int right = _dragStartPos.X + _dragStartSize.Width;
+        int bottom = _dragStartPos.Y + _dragStartSize.Height;
+
+        int newX = _dragStartPos.X;
+        int newY = _dragStartPos.Y;
+        int newW = _dragStartSize.Width;
+        int newH = _dragStartSize.Height;
+
+        if (_activeResizeTag.Contains('W'))
+        {
+            newW = Math.Clamp(_dragStartSize.Width - dx, 260, 3840);
+            newX = right - newW;
+        }
+        else if (_activeResizeTag.Contains('E'))
+        {
+            newW = Math.Clamp(_dragStartSize.Width + dx, 260, 3840);
+        }
+
+        if (_activeResizeTag.Contains('N'))
+        {
+            newH = Math.Clamp(_dragStartSize.Height - dy, 68, 900);
+            newY = bottom - newH;
+        }
+        else if (_activeResizeTag.Contains('S'))
+        {
+            newH = Math.Clamp(_dragStartSize.Height + dy, 68, 900);
+        }
+
+        AppWindow.MoveAndResize(new RectInt32(newX, newY, newW, newH));
         e.Handled = true;
     }
 
-    private void ResizeGrip_PointerReleased(object sender, PointerRoutedEventArgs e)
+    private void ResizeHandle_PointerReleased(object sender, PointerRoutedEventArgs e)
     {
-        if (!_isDraggingResize)
+        if (string.IsNullOrEmpty(_activeResizeTag))
         {
             return;
         }
-        _isDraggingResize = false;
-        ResizeGrip.ReleasePointerCapture(e.Pointer);
+        _activeResizeTag = null;
+        _capturedResizeElement?.ReleasePointerCapture(e.Pointer);
+        _capturedResizeElement = null;
+        RefreshInteractiveChromeAndTheme();
         NotifyCurrentBounds();
         e.Handled = true;
     }
@@ -400,8 +489,8 @@ public sealed partial class SubtitleOverlayWindow : Window
         BoundsChangedByUser?.Invoke(
             pos.X,
             pos.Y,
-            (uint)Math.Max(sz.Width, 320),
-            (uint)Math.Max(sz.Height, 80));
+            (uint)Math.Max(sz.Width, 260),
+            (uint)Math.Max(sz.Height, 68));
     }
 
     private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)

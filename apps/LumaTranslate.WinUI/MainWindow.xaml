@@ -44,7 +44,7 @@
                 </NavigationViewItem>
                 <NavigationViewItem
                     AutomationProperties.AutomationId="NavHistoryItem"
-                    Content="Lịch sử hội thoại"
+                    Content="Lịch sử"
                     Tag="history">
                     <NavigationViewItem.Icon>
                         <SymbolIcon Symbol="Clock" />
@@ -56,6 +56,14 @@
                     Tag="settings">
                     <NavigationViewItem.Icon>
                         <SymbolIcon Symbol="Setting" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem
+                    AutomationProperties.AutomationId="NavGuideItem"
+                    Content="Hướng dẫn"
+                    Tag="guide">
+                    <NavigationViewItem.Icon>
+                        <SymbolIcon Symbol="Help" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
             </NavigationView.MenuItems>

@@ -1,0 +1,334 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Page
+    x:Class="LumaTranslate_WinUI.Views.HelpGuidePage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <ScrollViewer Padding="24,16,24,36" VerticalScrollBarVisibility="Auto">
+        <StackPanel
+            MaxWidth="1020"
+            AutomationProperties.AutomationId="HelpGuidePageRoot"
+            Spacing="18">
+
+            <!-- Header Hero Card -->
+            <Grid
+                Padding="20,16"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                ColumnSpacing="16"
+                CornerRadius="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Spacing="4">
+                    <TextBlock
+                        Style="{ThemeResource TitleTextBlockStyle}"
+                        Text="📖 Hướng dẫn sử dụng LumaTranslate từ A đến Z" />
+                    <TextBlock
+                        FontSize="13.5"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Text="Giải thích chi tiết từng nút bấm làm gì, có tác dụng gì, cách bấm / kéo thả chuột và bảng phím tắt điều khiển ngay trong lúc chơi game hoặc xem phim."
+                        TextWrapping="Wrap" />
+                </StackPanel>
+
+                <Button
+                    Grid.Column="1"
+                    VerticalAlignment="Center"
+                    AutomationProperties.AutomationId="GuideLaunchEditorButton"
+                    Click="LaunchEditorFromGuideBtn_Click"
+                    Content="🛠️ Mở thử Editor Mode (Alt + E)" />
+
+                <Button
+                    Grid.Column="2"
+                    VerticalAlignment="Center"
+                    AutomationProperties.AutomationId="GuideBackToTranslateButton"
+                    Click="BackToTranslateBtn_Click"
+                    Content="▶ Về màn hình Dịch"
+                    Style="{ThemeResource AccentButtonStyle}" />
+            </Grid>
+
+            <!-- Section 1: 3-Step Quick Start -->
+            <StackPanel
+                Padding="20,16"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="10"
+                Spacing="10">
+                <TextBlock
+                    Style="{ThemeResource SubtitleTextBlockStyle}"
+                    Text="🚀 1. Bắt đầu nhanh chỉ trong 3 bước" />
+
+                <Grid ColumnSpacing="14">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <Border
+                        Grid.Column="0"
+                        Padding="14,12"
+                        Background="{ThemeResource LayerFillColorDefaultBrush}"
+                        CornerRadius="8">
+                        <StackPanel Spacing="6">
+                            <TextBlock FontWeight="Bold" Text="Bước 1: Chọn chỗ đọc &amp; chỗ hiện dịch" />
+                            <TextBlock
+                                FontSize="12.5"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="Bấm nút '🛠️ Editor Mode' (hoặc phím Alt + E). Kéo ô màu Xanh ngọc bao quanh chỗ có chữ ngoại ngữ, và kéo ô màu Hồng tới chỗ bạn muốn hiện phụ đề Vietsub rồi nhấn ESC để lưu."
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border
+                        Grid.Column="1"
+                        Padding="14,12"
+                        Background="{ThemeResource LayerFillColorDefaultBrush}"
+                        CornerRadius="8">
+                        <StackPanel Spacing="6">
+                            <TextBlock FontWeight="Bold" Text="Bước 2: Bắt đầu dịch tự động hoặc 1 lần" />
+                            <TextBlock
+                                FontSize="12.5"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="Bấm '▶ Bắt đầu dịch' (Alt + S) để phần mềm tự động theo dõi khi chữ đổi mới, HOẶC bấm '⚡ Dịch 1 lần' (Alt + D) nếu bạn chỉ muốn dịch ngay khung hình đang đứng yên."
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border
+                        Grid.Column="2"
+                        Padding="14,12"
+                        Background="{ThemeResource LayerFillColorDefaultBrush}"
+                        CornerRadius="8">
+                        <StackPanel Spacing="6">
+                            <TextBlock FontWeight="Bold" Text="Bước 3: Ẩn khung rìa &amp; Khóa xuyên chuột" />
+                            <TextBlock
+                                FontSize="12.5"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="Bấm '🖼️ Ẩn khung rìa' (Alt + B) hoặc đổi kiểu 'Trong suốt' để chữ nổi sạch sẽ trên phim/game. Bấm '✓ Khóa vị trí' để nhấp chuột xuyên qua ô Vietsub không vướng thao tác."
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </StackPanel>
+
+            <!-- Section 2: Group A - Translation & Speed Buttons -->
+            <StackPanel
+                Padding="20,16"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="10"
+                Spacing="10">
+                <TextBlock
+                    Style="{ThemeResource SubtitleTextBlockStyle}"
+                    Text="⚡ 2. Nhóm nút Điều khiển Dịch thuật &amp; Tối ưu Tốc độ" />
+
+                <StackPanel Spacing="8">
+                    <Border Padding="12,10" Background="{ThemeResource LayerFillColorDefaultBrush}" CornerRadius="8">
+                        <StackPanel Spacing="3">
+                            <TextBlock FontWeight="SemiBold" Text="▶ Bắt đầu dịch / ■ Dừng dịch  (Phím tắt: Alt + S)" />
+                            <TextBlock
+                                FontSize="12.5"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="• Tác dụng: Bật hoặc tạm dừng chế độ quét màn hình liên tục. Khi có câu thoại mới xuất hiện trong vùng đọc OCR, ứng dụng tự động nhận diện chữ, dịch sang tiếng Việt và phát giọng nói.&#x0a;• Cách bấm: Nhấp chuột trái 1 lần vào nút màu xanh nổi bật ở góc trên bên trái, hoặc nhấn tổ hợp phím Alt + S ngay cả khi đang ở trong cửa sổ Game."
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Padding="12,10" Background="{ThemeResource LayerFillColorDefaultBrush}" CornerRadius="8">
+                        <StackPanel Spacing="3">
+                            <TextBlock FontWeight="SemiBold" Text="⚡ Dịch 1 lần  (Phím tắt: Alt + D)" />
+                            <TextBlock
+                                FontSize="12.5"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="• Tác dụng: Chụp toàn bộ các vùng đọc đang bật và dịch NGAY LẬP TỨC với thời gian chờ ổn định = 0ms, không cần bật theo dõi liên tục. Cực kỳ hữu ích cho game nhập vai (RPG/Visual Novel) đứng yên chờ bấm qua hội thoại hoặc đọc tài liệu.&#x0a;• Cách bấm: Nhấp chuột trái vào nút '⚡ Dịch 1 lần' hoặc nhấn phím Alt + D mỗi khi sang hộp thoại mới."
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Padding="12,10" Background="{ThemeResource LayerFillColorDefaultBrush}" CornerRadius="8">
+                        <StackPanel Spacing="3">
+                            <TextBlock FontWeight="SemiBold" Text="✂️ Chọn vùng đọc" />
+                            <TextBlock
+                                FontSize="12.5"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="• Tác dụng: Mở màn hình quét nhanh 1 vùng chữ mới cần dịch và hỏi ngôn ngữ nguồn của vùng đó (Tự động, Anh, Nhật, Trung, Hàn).&#x0a;• Cách bấm: Nhấp chuột trái vào nút ➔ đưa chuột tới góc trên-trái của dòng chữ ngoại ngữ ➔ giữ chuột trái kéo tới góc dưới-phải ➔ thả chuột (nhấn chuột phải hoặc ESC để hủy)."
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Padding="12,10" Background="{ThemeResource LayerFillColorDefaultBrush}" CornerRadius="8">
+                        <StackPanel Spacing="3">
+                            <TextBlock FontWeight="SemiBold" Text="🛠️ Editor Mode — Chế độ Chỉnh sửa Trực quan  (Phím tắt: Alt + E)" />
+                            <TextBlock
+                                FontSize="12.5"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="• Tác dụng: Hiển thị CÙNG MỘT LÚC tất cả các ô 'Chỗ đọc OCR' (viền xanh ngọc) VÀ 'Ô hiện bản dịch Vietsub' (viền hồng) đúng vị trí thật trên màn hình. Bạn thấy trực quan toàn bộ bố cục để tinh chỉnh không bị chồng chéo!&#x0a;• Cách thao tác bên trong Editor Mode:&#x0a;   1) Di chuyển ô: Giữ chuột trái vào giữa ô và kéo tới vị trí mới.&#x0a;   2) Co giãn 8 hướng: Giữ chuột trái vào bất kỳ chấm vuông nào ở 4 góc hoặc 4 cạnh rồi kéo rộng/hẹp tùy ý.&#x0a;   3) Vẽ thêm chỗ đọc mới: Giữ chuột trái kéo trực tiếp trên vùng nền trống của màn hình!&#x0a;   4) Lưu &amp; thoát: Nhấn phím ESC, phím Enter, hoặc bấm nút '✓ Lưu bố cục &amp; Đóng'."
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Padding="12,10" Background="{ThemeResource LayerFillColorDefaultBrush}" CornerRadius="8">
+                        <StackPanel Spacing="3">
+                            <TextBlock FontWeight="SemiBold" Text="⚡ Siêu tốc: Chuẩn / Bật" />
+                            <TextBlock
+                                FontSize="12.5"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="• Tác dụng: Ở chế độ 'Chuẩn', ứng dụng kiểm tra nhanh 2 nhịp cách nhau 45ms để tránh dịch nhầm câu đang chạy chữ dở dang (typewriter effect trong game). Khi bật '⚡ Siêu tốc: Bật', ứng dụng dịch NGAY TỪ KHUNG HÌNH ĐẦU TIÊN (0ms chờ ổn định, chu kỳ quét 80ms) giúp giảm độ trễ xuống mức tối thiểu cho phim/video YouTube!&#x0a;• Cách bấm: Nhấp chuột trái để bật (sáng màu) hoặc tắt."
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </StackPanel>
+
+            <!-- Section 3: Group B - Vietsub Overlay & Border Controls -->
+            <StackPanel
+                Padding="20,16"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="10"
+                Spacing="10">
+                <TextBlock
+                    Style="{ThemeResource SubtitleTextBlockStyle}"
+                    Text="🎬 3. Nhóm nút Chỉnh ô hiện bản dịch Vietsub &amp; Ẩn khung rìa" />
+
+                <StackPanel Spacing="8">
+                    <Border Padding="12,10" Background="{ThemeResource LayerFillColorDefaultBrush}" CornerRadius="8">
+                        <StackPanel Spacing="3">
+                            <TextBlock FontWeight="SemiBold" Text="🖼️ Ẩn khung rìa / Hiện khung rìa  (Phím tắt: Alt + B)" />
+                            <TextBlock
+                                FontSize="12.5"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="• Tác dụng: Tắt hoàn toàn đường viền và họa tiết quanh ô phụ đề Vietsub để không gây vướng mắt. Đặc biệt: ngay cả khi chưa khóa vị trí, thanh công cụ và viền xanh chỉnh sửa cũng TỰ ĐỘNG ẨN ĐI khi bạn đưa chuột ra ngoài, và chỉ hiện lên khi bạn rê chuột vào ô Vietsub!&#x0a;• Cách bấm: Nhấp nút '🖼️ Ẩn khung rìa' trên thanh công cụ, bấm nút ngay trên mép ô Vietsub, hoặc nhấn phím Alt + B."
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Padding="12,10" Background="{ThemeResource LayerFillColorDefaultBrush}" CornerRadius="8">
+                        <StackPanel Spacing="3">
+                            <TextBlock FontWeight="SemiBold" Text="🎨 Đổi kiểu (5 phong cách trang trí)" />
+                            <TextBlock
+                                FontSize="12.5"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="• Tác dụng: Xoay vòng qua 5 phong cách: (1) Cổ điển nền tối dịu mắt ➔ (2) Trong suốt hoàn toàn (bỏ cả hộp mờ đen, chỉ hiện chữ có viền sắc nét!) ➔ (3) Cuti Anime 🌸 ➔ (4) Neon Gaming ⚡ ➔ (5) Điện ảnh Vàng ấm 🎬.&#x0a;• Cách bấm: Nhấp chuột trái nhiều lần để chọn kiểu ưng ý nhất (tự động lưu lại)."
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Padding="12,10" Background="{ThemeResource LayerFillColorDefaultBrush}" CornerRadius="8">
+                        <StackPanel Spacing="3">
+                            <TextBlock FontWeight="SemiBold" Text="📖 Song ngữ" />
+                            <TextBlock
+                                FontSize="12.5"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="• Tác dụng: Hiển thị thêm dòng chữ ngoại ngữ gốc nhỏ gọn phía trên câu dịch tiếng Việt ngay trong ô Vietsub nổi — rất tiện khi vừa xem vừa học ngoại ngữ.&#x0a;• Cách bấm: Nhấp chuột trái để bật hoặc tắt."
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Padding="12,10" Background="{ThemeResource LayerFillColorDefaultBrush}" CornerRadius="8">
+                        <StackPanel Spacing="3">
+                            <TextBlock FontWeight="SemiBold" Text="✥ Di chuyển / ✓ Khóa vị trí  &amp;  ⌖ Giữa dưới" />
+                            <TextBlock
+                                FontSize="12.5"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="• Tác dụng: Khi đang mở khóa, bạn rê chuột vào ô Vietsub để giữ kéo đổi chỗ hoặc kéo 4 cạnh / 4 góc (↖ ↗ ↙ ↘) đổi kích thước. Khi bấm '✓ Khóa vị trí' (hoặc nút '📌 Khóa xuyên chuột' trên ô Vietsub), ô phụ đề sẽ cố định và cho phép bấm chuột xuyên qua vào game bên dưới. Nút '⌖ Giữa dưới' giúp đưa nhanh ô Vietsub về chính giữa cạnh dưới màn hình nếu lỡ kéo lệch."
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </StackPanel>
+
+            <!-- Section 4: Group C - TTS, Resizable Panels & Hotkeys -->
+            <StackPanel
+                Padding="20,16"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="10"
+                Spacing="10">
+                <TextBlock
+                    Style="{ThemeResource SubtitleTextBlockStyle}"
+                    Text="🔊 4. Nhóm Giọng đọc Tiếng Việt (TTS) &amp; Kéo giãn khung nhìn các dòng dịch" />
+
+                <StackPanel Spacing="8">
+                    <Border Padding="12,10" Background="{ThemeResource LayerFillColorDefaultBrush}" CornerRadius="8">
+                        <StackPanel Spacing="3">
+                            <TextBlock FontWeight="SemiBold" Text="🔊 Đọc TTS • Hộp chọn Giọng đọc • ⏭️ Skip đọc câu mới / ⏳ Đợi đọc xong" />
+                            <TextBlock
+                                FontSize="12.5"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="• '🔊 Đọc TTS': Bật/tắt tự động đọc thành tiếng bản dịch mới.&#x0a;• Hộp chọn Giọng đọc (Hoài Mỹ / Nam Minh / VieNeu-TTS CUDA): Chọn giọng đọc yêu thích — hệ thống TỰ ĐỘNG LƯU NGAY cho mọi lần mở phần mềm sau mà không cần bấm Lưu thủ công.&#x0a;• '⏭️ Skip đọc câu mới' vs '⏳ Đợi đọc xong': Quyết định khi có phụ đề mới lúc câu trước chưa đọc hết thì ngắt đọc ngay câu mới (hợp phim nhanh) hay đọc trọn vẹn hết câu đang dở rồi mới đọc câu mới."
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Padding="12,10" Background="{ThemeResource LayerFillColorDefaultBrush}" CornerRadius="8">
+                        <StackPanel Spacing="3">
+                            <TextBlock FontWeight="SemiBold" Text="↕️ Thanh kéo co giãn '═══ Giữ chuột kéo lên/xuống ═══' &amp; Nút A- / A+ / 📋 Sao chép" />
+                            <TextBlock
+                                FontSize="12.5"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="• Cách kéo giãn trong cửa sổ chính: Bên dưới 'Chỗ đọc chữ (OCR)' và bên dưới 'Khung xem Bản dịch &amp; Các dòng hội thoại trực tiếp' đều có thanh ngang '═══ ↕ Giữ chuột kéo lên/xuống ═══'. Bạn chỉ cần giữ chuột trái vào thanh đó rồi kéo xuống để mở rộng chỗ nhìn nhiều dòng dịch liên tiếp, hoặc bấm A- / A+ để phóng to chữ, 📋 Sao chép để chép nhanh câu dịch!"
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </StackPanel>
+
+            <!-- Section 5: Global Hotkeys Table -->
+            <StackPanel
+                Padding="20,16"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="10"
+                Spacing="10">
+                <TextBlock
+                    Style="{ThemeResource SubtitleTextBlockStyle}"
+                    Text="⌨️ 5. Bảng Phím tắt Toàn cục (Bấm được ngay cả khi đang trong Game / Trình xem phim)" />
+
+                <Grid ColumnSpacing="12" RowSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="160" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <Border Grid.Row="0" Grid.Column="0" Padding="10,6" Background="{ThemeResource LayerFillColorDefaultBrush}" CornerRadius="6">
+                        <TextBlock FontWeight="Bold" HorizontalAlignment="Center" Text="Alt + S" />
+                    </Border>
+                    <TextBlock Grid.Row="0" Grid.Column="1" VerticalAlignment="Center" Text="Bắt đầu dịch tự động liên tục / Tạm dừng dịch." TextWrapping="Wrap" />
+
+                    <Border Grid.Row="1" Grid.Column="0" Padding="10,6" Background="{ThemeResource LayerFillColorDefaultBrush}" CornerRadius="6">
+                        <TextBlock FontWeight="Bold" HorizontalAlignment="Center" Text="Alt + D" />
+                    </Border>
+                    <TextBlock Grid.Row="1" Grid.Column="1" VerticalAlignment="Center" Text="Chụp &amp; Dịch tức thì 1 lần (0ms chờ) câu thoại hiện tại trên màn hình." TextWrapping="Wrap" />
+
+                    <Border Grid.Row="2" Grid.Column="0" Padding="10,6" Background="{ThemeResource LayerFillColorDefaultBrush}" CornerRadius="6">
+                        <TextBlock FontWeight="Bold" HorizontalAlignment="Center" Text="Alt + E" />
+                    </Border>
+                    <TextBlock Grid.Row="2" Grid.Column="1" VerticalAlignment="Center" Text="Mở Chế độ Chỉnh sửa Trực quan (Editor Mode) để kéo/co giãn mọi vùng đọc &amp; ô hiện dịch." TextWrapping="Wrap" />
+
+                    <Border Grid.Row="3" Grid.Column="0" Padding="10,6" Background="{ThemeResource LayerFillColorDefaultBrush}" CornerRadius="6">
+                        <TextBlock FontWeight="Bold" HorizontalAlignment="Center" Text="Alt + B" />
+                    </Border>
+                    <TextBlock Grid.Row="3" Grid.Column="1" VerticalAlignment="Center" Text="Ẩn hoặc hiện nhanh đường viền khung rìa của ô phụ đề Vietsub." TextWrapping="Wrap" />
+                </Grid>
+            </StackPanel>
+
+        </StackPanel>
+    </ScrollViewer>
+</Page>

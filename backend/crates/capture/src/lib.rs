@@ -71,9 +71,24 @@ mod win_impl {
     };
     use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
     use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
-    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    use windows::Win32::UI::HiDpi::{
+        GetDpiForMonitor, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+        MDT_EFFECTIVE_DPI,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::SetProcessDPIAware;
 
     const MONITORINFOF_PRIMARY_FLAG: u32 = 1;
+
+    /// Ensure the current process uses Per-Monitor V2 physical pixel coordinates matching WinUI 3
+    /// and `Direct3D11CaptureFramePool` surfaces on 125% / 150% / 200% scaled displays.
+    pub fn enable_per_monitor_dpi_awareness() {
+        // SAFETY: Idempotent Win32 process DPI awareness configuration; harmless if already set.
+        unsafe {
+            if SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2).is_err() {
+                let _ = SetProcessDPIAware();
+            }
+        }
+    }
 
     #[derive(Clone)]
     struct RawMonitorEntry {
@@ -180,6 +195,7 @@ mod win_impl {
 
     impl WgcD3d11Capturer {
         pub fn new() -> Result<Self, CaptureError> {
+            enable_per_monitor_dpi_awareness();
             let (tx, rx) = mpsc::channel::<CaptureCmd>();
             let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(), CaptureError>>(1);
 
@@ -413,7 +429,7 @@ mod win_impl {
                 }
                 let _ = frame.Close();
             }
-            let max_wait_ms = if mon_session.latest_gpu_tex.is_none() { 160 } else { 80 };
+            let max_wait_ms = if mon_session.latest_gpu_tex.is_none() { 260 } else { 80 };
             if got_any || mon_session.latest_gpu_tex.is_some() || waited_ms >= max_wait_ms {
                 break;
             }
@@ -432,13 +448,27 @@ mod win_impl {
             src_tex.GetDesc(&mut src_desc);
         }
 
-        let rel_x = (region.x - mon_session.monitor.x).max(0) as u32;
-        let rel_y = (region.y - mon_session.monitor.y).max(0) as u32;
+        // Guard against any residual display mode / DPI coordinate mismatch between GDI monitor rect and WGC texture:
+        let scale_x = if mon_session.monitor.width > 0 && src_desc.Width != mon_session.monitor.width {
+            src_desc.Width as f64 / mon_session.monitor.width as f64
+        } else {
+            1.0
+        };
+        let scale_y = if mon_session.monitor.height > 0 && src_desc.Height != mon_session.monitor.height {
+            src_desc.Height as f64 / mon_session.monitor.height as f64
+        } else {
+            1.0
+        };
+
+        let rel_x = (((region.x - mon_session.monitor.x).max(0) as f64) * scale_x).round() as u32;
+        let rel_y = (((region.y - mon_session.monitor.y).max(0) as f64) * scale_y).round() as u32;
         if rel_x >= src_desc.Width || rel_y >= src_desc.Height {
             return Err(CaptureError::Wgc("Region lies outside captured surface".into()));
         }
-        let crop_w = region.width.min(src_desc.Width - rel_x).max(1);
-        let crop_h = region.height.min(src_desc.Height - rel_y).max(1);
+        let scaled_reg_w = ((region.width as f64) * scale_x).round().max(1.0) as u32;
+        let scaled_reg_h = ((region.height as f64) * scale_y).round().max(1.0) as u32;
+        let crop_w = scaled_reg_w.min(src_desc.Width - rel_x).max(1);
+        let crop_h = scaled_reg_h.min(src_desc.Height - rel_y).max(1);
 
         let staging_tex = if let Some(existing) = staging_cache.get(&(crop_w, crop_h)) {
             existing.clone()
@@ -573,4 +603,4 @@ mod win_impl {
 }
 
 #[cfg(windows)]
-pub use win_impl::WgcD3d11Capturer;
+pub use win_impl::{enable_per_monitor_dpi_awareness, WgcD3d11Capturer};

@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using LumaTranslate_WinUI.Overlays;
 using LumaTranslate_WinUI.Services;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
@@ -109,6 +110,26 @@ public sealed class HistoryItemViewModel
     public string Provider { get; }
 }
 
+public sealed class LiveSubtitleLineViewModel
+{
+    public LiveSubtitleLineViewModel(SubtitleEventDto sub)
+    {
+        Sequence = sub.Sequence;
+        TimeBadge = sub.TimestampUtc.ToLocalTime().ToString("HH:mm:ss");
+        OriginalText = sub.OriginalText;
+        VietnameseText = sub.VietnameseText;
+        MetaBadge = sub.FromCache
+            ? $"{sub.Provider} • Cache 0ms"
+            : $"{sub.Provider} • {sub.Latencies.OcrMs + sub.Latencies.TranslationMs}ms";
+    }
+
+    public ulong Sequence { get; }
+    public string TimeBadge { get; }
+    public string OriginalText { get; }
+    public string VietnameseText { get; }
+    public string MetaBadge { get; }
+}
+
 public sealed class MainViewModel : INotifyPropertyChanged
 {
     public static IReadOnlyList<LanguageOption> SupportedLanguages { get; } =
@@ -188,9 +209,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private bool _checkingUpdate;
     private ReleaseUpdateInfo? _latestAvailableUpdate;
     private string _lastUpdateCheckStatusText = $"Phiên bản đang chạy: {AppUpdateService.CurrentVersionTag}";
+    private double _previewVietnameseFontSize = 21.0;
 
     public ObservableCollection<RegionItemViewModel> Regions { get; } = [];
     public ObservableCollection<HistoryItemViewModel> HistoryItems { get; } = [];
+    public ObservableCollection<LiveSubtitleLineViewModel> LiveDialogueLines { get; } = [];
     public ObservableCollection<AudioOutputOption> AudioDevices { get; } =
     [
         new(string.Empty, "Thiết bị mặc định của Windows"),
@@ -202,6 +225,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
         {
             OnPropertyChanged(nameof(EmptyRegionsVisibility));
             OnPropertyChanged(nameof(RegionsListVisibility));
+        };
+        LiveDialogueLines.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(EmptyLiveLinesVisibility));
+            OnPropertyChanged(nameof(LiveLinesListVisibility));
         };
     }
 
@@ -285,9 +313,41 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public bool NeedsCloudConsent => !_settings.CloudConsentGranted;
     public Visibility EmptyRegionsVisibility => Regions.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     public Visibility RegionsListVisibility => Regions.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility EmptyLiveLinesVisibility => LiveDialogueLines.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility LiveLinesListVisibility => LiveDialogueLines.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     public bool IsOverlayMoveMode => !_settings.Overlay.LockedClickThrough;
-    public string MoveOverlayButtonText => IsOverlayMoveMode ? "✓ Khóa vị trí Vietsub" : "✥ Di chuyển Vietsub";
+    public string MoveOverlayButtonText => IsOverlayMoveMode ? "✓ Khóa vị trí" : "✥ Di chuyển";
+    public bool IsOverlayBorderVisible => _settings.Overlay.ShowBorder;
+    public string ToggleOverlayBorderButtonText => _settings.Overlay.ShowBorder ? "🖼️ Ẩn khung rìa" : "🖼️ Hiện khung rìa";
+    public bool IsBilingualOverlay => _settings.Overlay.ShowOriginalText;
+    public bool IsInstantLowLatencyMode => _settings.InstantStabilization;
+    public string InstantModeButtonText => _settings.InstantStabilization ? "⚡ Siêu tốc: Bật" : "⚡ Siêu tốc: Chuẩn";
     public bool IsTtsEnabled => _settings.TtsEnabled;
+
+    public double PreviewVietnameseFontSize
+    {
+        get => _previewVietnameseFontSize;
+        set
+        {
+            double clamped = Math.Clamp(value, 14.0, 38.0);
+            if (SetField(ref _previewVietnameseFontSize, clamped))
+            {
+                OnPropertyChanged(nameof(PreviewOriginalFontSize));
+            }
+        }
+    }
+
+    public double PreviewOriginalFontSize => Math.Max(12.0, Math.Round(_previewVietnameseFontSize * 0.74));
+
+    public void AdjustPreviewFontSize(double delta)
+    {
+        PreviewVietnameseFontSize += delta;
+    }
+
+    public void ClearLiveLines()
+    {
+        LiveDialogueLines.Clear();
+    }
 
     public bool OverlayVisible
     {
@@ -384,7 +444,13 @@ public sealed class MainViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(Settings));
         OnPropertyChanged(nameof(IsOverlayMoveMode));
         OnPropertyChanged(nameof(MoveOverlayButtonText));
+        OnPropertyChanged(nameof(IsOverlayBorderVisible));
+        OnPropertyChanged(nameof(ToggleOverlayBorderButtonText));
+        OnPropertyChanged(nameof(IsBilingualOverlay));
+        OnPropertyChanged(nameof(IsInstantLowLatencyMode));
+        OnPropertyChanged(nameof(InstantModeButtonText));
         OnPropertyChanged(nameof(IsTtsEnabled));
+        OnPropertyChanged(nameof(SelectedTtsModeOption));
         OnPropertyChanged(nameof(TtsOverlapQuickButtonText));
         OnPropertyChanged(nameof(CurrentOverlayThemeDisplay));
 
@@ -449,7 +515,20 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     private void ApplyWorkerStates(WorkerRuntimeStateDto ocr, WorkerRuntimeStateDto tts)
     {
-        OcrStatusText = FormatWorkerStateVi("PP-OCRv5 Mobile", ocr);
+        string ocrDev = (ocr.ExecutionDevice ?? string.Empty).Trim().ToLowerInvariant();
+        if (ocrDev == "windows-ocr-warming-paddle")
+        {
+            OcrStatusText = "Windows 11 OCR (Đọc tức thì • Đang nạp thêm PP-OCRv5 GPU...)";
+        }
+        else if (ocrDev == "windows-ocr")
+        {
+            OcrStatusText = "Windows 11 OCR Tích hợp (Sẵn sàng tức thì • Chế độ Online không cần Python)";
+        }
+        else
+        {
+            OcrStatusText = FormatWorkerStateVi("PP-OCRv5 Mobile", ocr);
+        }
+
         string ttsDev = (tts.ExecutionDevice ?? string.Empty).Trim().ToLowerInvariant();
         if (ttsDev.StartsWith("edge"))
         {
@@ -497,6 +576,16 @@ public sealed class MainViewModel : INotifyPropertyChanged
             ? $"{sub.Provider} (Bộ nhớ đệm)"
             : sub.Provider;
         LatencySummary = FormatLatencies(sub.Latencies, sub.FromCache);
+
+        if (!string.IsNullOrWhiteSpace(sub.VietnameseText)
+            && (LiveDialogueLines.Count == 0 || LiveDialogueLines[0].Sequence != sub.Sequence))
+        {
+            LiveDialogueLines.Insert(0, new LiveSubtitleLineViewModel(sub));
+            while (LiveDialogueLines.Count > 25)
+            {
+                LiveDialogueLines.RemoveAt(LiveDialogueLines.Count - 1);
+            }
+        }
 
         if (notifyOverlay)
         {
@@ -776,6 +865,106 @@ public sealed class MainViewModel : INotifyPropertyChanged
         await SetOverlayThemeQuickAsync(nextTheme);
     }
 
+    public async Task ToggleOverlayBorderQuickAsync()
+    {
+        _settings.Overlay.ShowBorder = !_settings.Overlay.ShowBorder;
+        App.MainWindowInstance?.SetSubtitleOverlayVisibility(true);
+        _lastAppliedOverlaySettings = _settings.Overlay.Clone();
+        OnPropertyChanged(nameof(IsOverlayBorderVisible));
+        OnPropertyChanged(nameof(ToggleOverlayBorderButtonText));
+        OverlaySettingsChanged?.Invoke(_settings.Overlay.Clone());
+
+        string msg = _settings.Overlay.ShowBorder
+            ? "Đã hiện lại khung rìa của ô phụ đề Vietsub."
+            : "Đã ẩn khung rìa của ô phụ đề Vietsub! (Mẹo: Đổi kiểu sang 'Trong suốt hoàn toàn' nếu bạn muốn bỏ cả nền mờ đen).";
+        await SaveSettingsAsync(_settings, msg);
+    }
+
+    public async Task ToggleBilingualOverlayQuickAsync()
+    {
+        _settings.Overlay.ShowOriginalText = !_settings.Overlay.ShowOriginalText;
+        App.MainWindowInstance?.SetSubtitleOverlayVisibility(true);
+        _lastAppliedOverlaySettings = _settings.Overlay.Clone();
+        OnPropertyChanged(nameof(IsBilingualOverlay));
+        OverlaySettingsChanged?.Invoke(_settings.Overlay.Clone());
+
+        string msg = _settings.Overlay.ShowOriginalText
+            ? "Đã bật chế độ Song ngữ trên ô Vietsub (hiện cả câu gốc và câu dịch)."
+            : "Đã tắt dòng chữ gốc trên ô Vietsub (chỉ hiện tiếng Việt gọn gàng).";
+        await SaveSettingsAsync(_settings, msg);
+    }
+
+    public async Task ToggleInstantLowLatencyQuickAsync()
+    {
+        _settings.InstantStabilization = !_settings.InstantStabilization;
+        if (_settings.InstantStabilization && _settings.MonitoringIntervalMs > 100)
+        {
+            _settings.MonitoringIntervalMs = 80;
+        }
+        OnPropertyChanged(nameof(IsInstantLowLatencyMode));
+        OnPropertyChanged(nameof(InstantModeButtonText));
+
+        string msg = _settings.InstantStabilization
+            ? "⚡ Đã bật Chế độ Siêu tốc (0ms chờ ổn định • Chu kỳ quét 80ms) — dịch ngay từ khung hình đầu tiên!"
+            : "Đã chuyển về Chế độ Ổn định Chuẩn (chống dịch dở câu khi game chạy hiệu ứng chữ chạy từ từ).";
+        await SaveSettingsAsync(_settings, msg);
+    }
+
+    public async Task TranslateOnceQuickAsync()
+    {
+        try
+        {
+            ClearBanner();
+            IpcServerEnvelope resp = await _ipcClient.TranslateOnceAsync();
+            if (resp.Ok == false)
+            {
+                ShowBanner(resp.Error ?? "Không thể chụp và dịch tức thì.", isError: true);
+            }
+        }
+        catch (Exception ex)
+        {
+            ShowBanner($"Lỗi dịch tức thì: {ex.Message}", isError: true);
+        }
+    }
+
+    public async Task ApplyLayoutEditorChangesAsync(LayoutEditorResult result)
+    {
+        if (!result.Saved)
+        {
+            return;
+        }
+
+        try
+        {
+            foreach (string delId in result.DeletedRegionIds.Distinct())
+            {
+                await _ipcClient.DeleteRegionAsync(delId);
+            }
+
+            foreach (CaptureRegionDto region in result.Regions)
+            {
+                await _ipcClient.UpsertRegionAsync(region);
+            }
+
+            _settings.Overlay = result.Overlay.Clone();
+            _lastAppliedOverlaySettings = _settings.Overlay.Clone();
+            OnPropertyChanged(nameof(IsOverlayBorderVisible));
+            OnPropertyChanged(nameof(ToggleOverlayBorderButtonText));
+            OnPropertyChanged(nameof(CurrentOverlayThemeDisplay));
+            OnPropertyChanged(nameof(IsOverlayMoveMode));
+            OnPropertyChanged(nameof(MoveOverlayButtonText));
+            OverlaySettingsChanged?.Invoke(_settings.Overlay.Clone());
+
+            await SaveSettingsAsync(
+                _settings,
+                $"✓ Đã lưu bố cục trực quan ({result.Regions.Count} chỗ đọc OCR & ô hiện bản dịch Vietsub)!");
+        }
+        catch (Exception ex)
+        {
+            ShowBanner($"Lỗi lưu bố cục trực quan: {ex.Message}", isError: true);
+        }
+    }
+
     public async Task ResetOverlayPositionToBottomCenterAsync()
     {
         MonitorInfoDto? primary = _monitors.FirstOrDefault(m => m.IsPrimary) ?? _monitors.FirstOrDefault();
@@ -833,6 +1022,28 @@ public sealed class MainViewModel : INotifyPropertyChanged
             ? "Đã mở khóa khung Vietsub: giữ chuột bất kỳ đâu trên khung để kéo di chuyển hoặc kéo góc ↘ để đổi cỡ!"
             : "Đã khóa cố định vị trí khung Vietsub (chế độ xuyên chuột).";
         await SaveSettingsAsync(_settings, notice);
+    }
+
+    public TtsModeOption SelectedTtsModeOption =>
+        SupportedTtsModes.FirstOrDefault(
+            m => string.Equals(m.Id, _settings.TtsExecutionMode, StringComparison.OrdinalIgnoreCase))
+        ?? SupportedTtsModes[0];
+
+    public async Task SetTtsModeQuickAsync(string modeId)
+    {
+        if (string.IsNullOrWhiteSpace(modeId)
+            || string.Equals(_settings.TtsExecutionMode, modeId, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        _settings.TtsExecutionMode = modeId;
+        OnPropertyChanged(nameof(SelectedTtsModeOption));
+
+        string modeLabel = SupportedTtsModes
+            .FirstOrDefault(m => string.Equals(m.Id, modeId, StringComparison.OrdinalIgnoreCase))
+            ?.DisplayVi ?? modeId;
+        await SaveSettingsAsync(_settings, $"Đã lưu giọng đọc TTS mặc định: {modeLabel}");
     }
 
     public async Task SetTtsEnabledQuickAsync(bool enabled)

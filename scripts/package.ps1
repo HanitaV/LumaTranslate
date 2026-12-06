@@ -1,7 +1,7 @@
 ﻿[CmdletBinding()]
 param(
     [string]$OutputDir = "dist\LumaTranslate-win-x64",
-    [string]$AppVersion = "0.1.0-alpha.9",
+    [string]$AppVersion = "0.1.0-alpha.10",
     [string]$InstallerBaseName = "LumaTranslate-Setup-x64",
     [switch]$BundleVirtualEnvs,
     [switch]$SkipInstaller,
