@@ -31,6 +31,12 @@ if (Test-Path $DistPath) {
 New-Item -ItemType Directory -Force -Path $DistPath | Out-Null
 
 $csproj = Join-Path $RepoRoot "apps\LumaTranslate.WinUI\LumaTranslate.WinUI.csproj"
+$winuiObjDir = Join-Path $RepoRoot "apps\LumaTranslate.WinUI\obj"
+if (Test-Path $winuiObjDir) {
+    Get-ChildItem -Path $winuiObjDir -Recurse -Directory -Filter "R2R" -ErrorAction SilentlyContinue |
+        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 dotnet publish $csproj `
     -c Release `
     -r win-x64 `
@@ -43,8 +49,24 @@ if ($LASTEXITCODE -ne 0) {
     throw "dotnet publish failed for LumaTranslate.WinUI"
 }
 
-if (-not (Test-Path (Join-Path $DistPath "LumaTranslate.exe"))) {
+$publishedExe = Join-Path $DistPath "LumaTranslate.exe"
+if (-not (Test-Path $publishedExe)) {
     throw "Expected LumaTranslate.exe was not produced in $DistPath"
+}
+
+# Verify WinRT.Runtime.dll assembly version matches LumaTranslate.deps.json (guards against stale R2R DLLs)
+$depsJsonPath = Join-Path $DistPath "LumaTranslate.deps.json"
+$winrtDllPath = Join-Path $DistPath "WinRT.Runtime.dll"
+if ((Test-Path $depsJsonPath) -and (Test-Path $winrtDllPath)) {
+    $depsRaw = Get-Content -LiteralPath $depsJsonPath -Raw
+    if ($depsRaw -match '"WinRT\.Runtime\.dll"\s*:\s*\{\s*"assemblyVersion"\s*:\s*"([^"]+)"') {
+        $expectedWinRtVer = [Version]$Matches[1]
+        $actualWinRtVer = [System.Reflection.AssemblyName]::GetAssemblyName($winrtDllPath).Version
+        if ($actualWinRtVer -lt $expectedWinRtVer) {
+            throw "Published WinRT.Runtime.dll version mismatch: actual=$actualWinRtVer < expected=$expectedWinRtVer"
+        }
+        Write-Host "Verified WinRT.Runtime.dll AssemblyVersion=$actualWinRtVer (expected >= $expectedWinRtVer)" -ForegroundColor Green
+    }
 }
 
 # 3. Copy Rust backend binary
@@ -71,6 +93,17 @@ Copy-Item -Force (Join-Path $RepoRoot "installer\uninstall.ps1") (Join-Path $Dis
 Copy-Item -Force (Join-Path $RepoRoot "README.md") (Join-Path $DistPath "README.md") -ErrorAction SilentlyContinue
 Copy-Item -Force (Join-Path $RepoRoot "README.en.md") (Join-Path $DistPath "README.en.md") -ErrorAction SilentlyContinue
 Copy-Item -Force (Join-Path $RepoRoot "LICENSE") (Join-Path $DistPath "LICENSE")
+
+Write-Host "Running startup smoke verification on packaged LumaTranslate.exe..." -ForegroundColor Cyan
+$smokeProc = Start-Process -FilePath $publishedExe -ArgumentList "--verify-launch" -WorkingDirectory $DistPath -PassThru
+if (-not $smokeProc.WaitForExit(20000)) {
+    Stop-Process -Id $smokeProc.Id -Force -ErrorAction SilentlyContinue
+    throw "Startup smoke test timed out for $publishedExe"
+}
+if ($smokeProc.ExitCode -ne 0) {
+    throw "Packaged LumaTranslate.exe crashed during startup smoke verification (ExitCode=$($smokeProc.ExitCode))"
+}
+Write-Host "Startup smoke verification passed (ExitCode=0)!" -ForegroundColor Green
 
 Write-Host "Unpacked distribution staged at: $DistPath" -ForegroundColor Green
 

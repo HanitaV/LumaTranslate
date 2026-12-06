@@ -42,5 +42,12 @@
     <PublishReadyToRun Condition="'$(Configuration)' == 'Debug'">False</PublishReadyToRun>
     <PublishReadyToRun Condition="'$(Configuration)' != 'Debug'">True</PublishReadyToRun>
     <PublishTrimmed>False</PublishTrimmed>
+    <CsWinRTAotWarningLevel Condition="'$(PublishAot)' != 'true'">0</CsWinRTAotWarningLevel>
   </PropertyGroup>
+
+  <!-- Prevent Crossgen2 from reusing stale R2R assemblies (e.g. WinRT.Runtime.dll / Microsoft.Windows.SDK.NET.dll)
+       across .NET SDK or NuGet targeting-pack upgrades where archive mtimes predate prior R2R outputs. -->
+  <Target Name="CleanStaleReadyToRunCache" BeforeTargets="PrepareForReadyToRunCompilation" Condition="'$(PublishReadyToRun)' == 'True'">
+    <RemoveDir Directories="$(IntermediateOutputPath)R2R" Condition="Exists('$(IntermediateOutputPath)R2R')" />
+  </Target>
 </Project>

@@ -12,6 +12,7 @@ public partial class App : Application
     public static bool AutoRunSetupOnLaunch { get; private set; }
     public static bool ExitAfterSetup { get; private set; }
     public static bool LaunchUninstallMode { get; private set; }
+    public static bool VerifyLaunchSmokeTest { get; private set; }
 
     public App()
     {
@@ -40,6 +41,9 @@ public partial class App : Application
                 case "--remove":
                     LaunchUninstallMode = true;
                     break;
+                case "--verify-launch":
+                    VerifyLaunchSmokeTest = true;
+                    break;
             }
         }
 
@@ -64,6 +68,11 @@ public partial class App : Application
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         MainWindowInstance = new MainWindow();
+        if (VerifyLaunchSmokeTest)
+        {
+            Environment.Exit(0);
+            return;
+        }
         MainWindowInstance.Activate();
         MainWindowInstance.StartInitialFlow();
     }
