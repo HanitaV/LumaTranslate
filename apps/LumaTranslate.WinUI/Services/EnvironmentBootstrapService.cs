@@ -207,7 +207,8 @@ public static class EnvironmentBootstrapService
         bool downloadModels,
         bool forceReinstall,
         IProgress<SetupProgressUpdate> progress,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool installLocalTts = false)
     {
         Directory.CreateDirectory(AppLocalDataRoot);
         Directory.CreateDirectory(ManagedRuntimesRoot);
@@ -325,67 +326,77 @@ public static class EnvironmentBootstrapService
                 ct).ConfigureAwait(false);
         }
 
-        // Step 3: Provision TTS venv
-        string? existingTtsPy = forceReinstall ? null : ResolveExistingWorkerPython("tts", initial.WorkersDir);
-        string ttsPy;
-        if (!string.IsNullOrWhiteSpace(existingTtsPy))
+        // Step 3: Provision local VieNeu-TTS venv ONLY when Offline/Custom local TTS is requested
+        string? ttsPy = null;
+        if (!installLocalTts)
         {
-            ttsPy = existingTtsPy;
             progress.Report(new SetupProgressUpdate(
-                75,
-                "Môi trường VieNeu-TTS v3 Turbo đã tồn tại — bỏ qua cài đặt lại.",
-                $"[TTS] Sử dụng môi trường sẵn có: {ttsPy}"));
+                70,
+                "Chế độ Ưu tiên Trực tuyến: dùng Microsoft Edge TTS (0 MB VRAM), bỏ qua gói VieNeu-TTS cục bộ (~2.5 GB).",
+                "[TTS] Đã chọn giọng đọc trực tuyến Edge TTS — bạn có thể cài bổ sung VieNeu-TTS ngoại tuyến bất cứ lúc nào trong Cài đặt."));
         }
         else
         {
-            string ttsVenvDir = Path.Combine(ManagedRuntimesRoot, "tts", ".venv");
-            await RunProcessStreamingAsync(
-                uvExe,
-                ["venv", ttsVenvDir, "--python", "3.12", "--clear"],
-                uvEnv,
-                progress,
-                50,
-                "Đang khởi tạo môi trường ảo VieNeu-TTS (Python 3.12)...",
-                ct).ConfigureAwait(false);
-
-            ttsPy = Path.Combine(ttsVenvDir, "Scripts", "python.exe");
-            if (gpu.SupportsCuda126)
+            string? existingTtsPy = forceReinstall ? null : ResolveExistingWorkerPython("tts", initial.WorkersDir);
+            if (!string.IsNullOrWhiteSpace(existingTtsPy))
             {
+                ttsPy = existingTtsPy;
+                progress.Report(new SetupProgressUpdate(
+                    75,
+                    "Môi trường VieNeu-TTS v3 Turbo đã tồn tại — bỏ qua cài đặt lại.",
+                    $"[TTS] Sử dụng môi trường sẵn có: {ttsPy}"));
+            }
+            else
+            {
+                string ttsVenvDir = Path.Combine(ManagedRuntimesRoot, "tts", ".venv");
+                await RunProcessStreamingAsync(
+                    uvExe,
+                    ["venv", ttsVenvDir, "--python", "3.12", "--clear"],
+                    uvEnv,
+                    progress,
+                    50,
+                    "Đang khởi tạo môi trường ảo VieNeu-TTS (Python 3.12)...",
+                    ct).ConfigureAwait(false);
+
+                ttsPy = Path.Combine(ttsVenvDir, "Scripts", "python.exe");
+                if (gpu.SupportsCuda126)
+                {
+                    await RunProcessStreamingAsync(
+                        uvExe,
+                        [
+                            "pip", "install", "--python", ttsPy,
+                            "torch==2.8.0", "torchaudio==2.8.0",
+                            "--index-url", "https://download.pytorch.org/whl/cu128",
+                            "--extra-index-url", "https://pypi.org/simple",
+                            "--index-strategy", "unsafe-best-match",
+                        ],
+                        uvEnv,
+                        progress,
+                        60,
+                        "Đang cài đặt PyTorch 2.8.0 (CUDA 12.8) cho VieNeu-TTS...",
+                        ct).ConfigureAwait(false);
+                }
+
                 await RunProcessStreamingAsync(
                     uvExe,
                     [
                         "pip", "install", "--python", ttsPy,
-                        "torch==2.8.0", "torchaudio==2.8.0",
-                        "--index-url", "https://download.pytorch.org/whl/cu128",
-                        "--extra-index-url", "https://pypi.org/simple",
-                        "--index-strategy", "unsafe-best-match",
+                        "transformers==4.57.6", "vieneu==3.8.5", "onnxruntime>=1.20.0", "nvidia-ml-py>=12.560.30",
                     ],
                     uvEnv,
                     progress,
-                    60,
-                    "Đang cài đặt PyTorch 2.8.0 (CUDA 12.8) cho VieNeu-TTS...",
+                    72,
+                    "Đang cài đặt VieNeu-TTS v3 Turbo & ONNX Runtime...",
+                    ct).ConfigureAwait(false);
+
+                await File.WriteAllTextAsync(
+                    Path.Combine(ttsVenvDir, ".luma-ready"),
+                    DateTimeOffset.UtcNow.ToString("O"),
                     ct).ConfigureAwait(false);
             }
-
-            await RunProcessStreamingAsync(
-                uvExe,
-                [
-                    "pip", "install", "--python", ttsPy,
-                    "transformers==4.57.6", "vieneu==3.8.5", "onnxruntime>=1.20.0", "nvidia-ml-py>=12.560.30",
-                ],
-                uvEnv,
-                progress,
-                72,
-                "Đang cài đặt VieNeu-TTS v3 Turbo & ONNX Runtime...",
-                ct).ConfigureAwait(false);
-
-            await File.WriteAllTextAsync(
-                Path.Combine(ttsVenvDir, ".luma-ready"),
-                DateTimeOffset.UtcNow.ToString("O"),
-                ct).ConfigureAwait(false);
         }
 
-        // Step 4: Download & verify local OCR + VieNeu-TTS models directly through worker engines
+        // Step 4: Download & verify local OCR (+ optional VieNeu-TTS) models directly through worker engines
         if (downloadModels)
         {
             string paddleModelsDir = Path.Combine(ManagedModelsRoot, "paddleocr");
@@ -407,24 +418,27 @@ public static class EnvironmentBootstrapService
                 uvEnv,
                 progress,
                 84,
-                "Đang tải mô hình PP-OCRv5 Mobile & kiểm chứng thực thi CUDA OCR...",
+                "Đang tải mô hình PP-OCRv5 Mobile & kiểm chứng thực thi OCR...",
                 ct).ConfigureAwait(false);
 
-            string ttsWarmupCode =
-                $"import sys, json; sys.path.insert(0, r'{initial.WorkersDir}'); " +
-                $"from tts.engine import VieNeuTtsEngine; " +
-                $"e = VieNeuTtsEngine(execution_mode='auto', models_dir=r'{ttsModelsDir}'); " +
-                $"info = e.initialize(); e.shutdown(); " +
-                $"print('TTS_VERIFIED:', json.dumps(info, ensure_ascii=False))";
+            if (installLocalTts && !string.IsNullOrWhiteSpace(ttsPy))
+            {
+                string ttsWarmupCode =
+                    $"import sys, json; sys.path.insert(0, r'{initial.WorkersDir}'); " +
+                    $"from tts.engine import VieNeuTtsEngine; " +
+                    $"e = VieNeuTtsEngine(execution_mode='auto', models_dir=r'{ttsModelsDir}'); " +
+                    $"info = e.initialize(); e.shutdown(); " +
+                    $"print('TTS_VERIFIED:', json.dumps(info, ensure_ascii=False))";
 
-            await RunProcessStreamingAsync(
-                ttsPy,
-                ["-u", "-c", ttsWarmupCode],
-                uvEnv,
-                progress,
-                94,
-                "Đang tải mô hình VieNeu-TTS v3 Turbo & kiểm chứng tổng hợp tiếng Việt...",
-                ct).ConfigureAwait(false);
+                await RunProcessStreamingAsync(
+                    ttsPy,
+                    ["-u", "-c", ttsWarmupCode],
+                    uvEnv,
+                    progress,
+                    94,
+                    "Đang tải mô hình VieNeu-TTS v3 Turbo & kiểm chứng tổng hợp tiếng Việt...",
+                    ct).ConfigureAwait(false);
+            }
 
             await WriteModelManifestAsync(ManagedModelsRoot, ct).ConfigureAwait(false);
         }

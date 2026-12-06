@@ -1,6 +1,6 @@
 use crate::models::{
-    AppSettings, AppStateSnapshot, CaptureRegion, HistoryEntry, MonitorInfo, StageLatenciesMs,
-    SubtitleEvent, TranslationProviderKind, WorkerRuntimeState,
+    AppSettings, AppStateSnapshot, AudioOutputDeviceInfo, CaptureRegion, HistoryEntry, MonitorInfo,
+    StageLatenciesMs, SubtitleEvent, TranslationProviderKind, TtsExecutionMode, WorkerRuntimeState,
 };
 use serde::{Deserialize, Serialize};
 
@@ -11,6 +11,9 @@ pub enum IpcRequest {
         request_id: u64,
     },
     ListMonitors {
+        request_id: u64,
+    },
+    ListAudioDevices {
         request_id: u64,
     },
     UpsertRegion {
@@ -52,7 +55,16 @@ pub enum IpcRequest {
     },
     TestTts {
         request_id: u64,
+        #[serde(default)]
         text: Option<String>,
+        #[serde(default)]
+        device_override: Option<String>,
+        #[serde(default)]
+        volume_override: Option<f32>,
+        #[serde(default)]
+        mode_override: Option<TtsExecutionMode>,
+        #[serde(default)]
+        chime_only: Option<bool>,
     },
     QueryHistory {
         request_id: u64,
@@ -76,6 +88,7 @@ impl IpcRequest {
         match self {
             Self::GetState { request_id }
             | Self::ListMonitors { request_id }
+            | Self::ListAudioDevices { request_id }
             | Self::UpsertRegion { request_id, .. }
             | Self::DeleteRegion { request_id, .. }
             | Self::SetRegionEnabled { request_id, .. }
@@ -105,6 +118,8 @@ pub enum IpcServerMessage {
         state: Option<AppStateSnapshot>,
         #[serde(skip_serializing_if = "Option::is_none")]
         monitors: Option<Vec<MonitorInfo>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        audio_devices: Option<Vec<AudioOutputDeviceInfo>>,
         #[serde(skip_serializing_if = "Option::is_none")]
         history: Option<Vec<HistoryEntry>>,
         #[serde(skip_serializing_if = "Option::is_none")]

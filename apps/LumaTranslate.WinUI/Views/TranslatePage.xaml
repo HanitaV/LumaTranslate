@@ -73,6 +73,20 @@
                         IsChecked="{x:Bind ViewModel.IsOverlayMoveMode, Mode=OneWay}"
                         ToolTipService.ToolTip="Mở khóa để giữ chuột kéo đổi vị trí hoặc kéo góc đổi kích thước khung Vietsub" />
 
+                    <Button
+                        x:Name="CycleOverlayThemeBtn"
+                        AutomationProperties.AutomationId="CycleOverlayThemeButton"
+                        Click="CycleOverlayThemeBtn_Click"
+                        Content="🎨 Đổi kiểu Vietsub"
+                        ToolTipService.ToolTip="{x:Bind ViewModel.CurrentOverlayThemeDisplay, Mode=OneWay}" />
+
+                    <Button
+                        x:Name="ResetOverlayPosBtn"
+                        AutomationProperties.AutomationId="ResetOverlayPositionQuickButton"
+                        Click="ResetOverlayPosBtn_Click"
+                        Content="⌖ Giữa màn hình"
+                        ToolTipService.ToolTip="Đưa ô hiện Vietsub về chính giữa phía dưới màn hình và mở khóa để kéo thả" />
+
                     <ToggleButton
                         x:Name="QuickTtsToggle"
                         AutomationProperties.AutomationId="QuickTtsToggleButton"
@@ -141,6 +155,9 @@
                         <Button
                             Click="MoveOverlayQuickBtn_Click"
                             Content="✥ Mở khóa di chuyển chỗ hiện Vietsub" />
+                        <Button
+                            Click="CycleOverlayThemeBtn_Click"
+                            Content="🎨 Đổi trang trí ô Vietsub (Trong suốt / Anime...)" />
                     </StackPanel>
                 </StackPanel>
 

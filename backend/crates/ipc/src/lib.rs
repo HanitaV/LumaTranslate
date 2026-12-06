@@ -136,6 +136,7 @@ mod tests {
                 error: None,
                 state: None,
                 monitors: Some(vec![]),
+                audio_devices: None,
                 history: None,
                 test_translation_result: None,
             }

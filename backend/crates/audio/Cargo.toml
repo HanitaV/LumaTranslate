@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+luma-core = { path = "../core" }
 parking_lot.workspace = true
 rodio.workspace = true
 thiserror.workspace = true

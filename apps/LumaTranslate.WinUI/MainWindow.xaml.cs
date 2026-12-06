@@ -44,6 +44,9 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        // Start backend early so even the first-run SetupWizardPage can enumerate WASAPI speakers/headphones & test audio!
+        App.ViewModel.Initialize(DispatcherQueue);
+
         ResolvedEnvironmentPaths env = EnvironmentBootstrapService.InspectEnvironment();
         if (App.ForceSetupWizard || !env.IsReady)
         {
@@ -122,10 +125,7 @@ public sealed partial class MainWindow : Window
                         _overlayWindow = null;
                     });
 
-                    if (_mainShellStarted)
-                    {
-                        await App.ViewModel.ShutdownAsync();
-                    }
+                    await App.ViewModel.ShutdownAsync();
                 },
                 statusProgress: statusProgress);
         }
@@ -149,6 +149,9 @@ public sealed partial class MainWindow : Window
         SetupHostFrame.Visibility = Visibility.Collapsed;
         ShellNav.Visibility = Visibility.Visible;
 
+        // If new Python environments were just installed in SetupWizardPage, restart backend with updated paths!
+        _ = App.ViewModel.RestartBackendIfEnvironmentChangedAsync();
+
         if (!_mainShellStarted)
         {
             _mainShellStarted = true;
@@ -167,6 +170,11 @@ public sealed partial class MainWindow : Window
             _overlayWindow.LockRequestedByUser += () =>
             {
                 _ = App.ViewModel.SetOverlayMoveModeAsync(allowMove: false);
+            };
+
+            _overlayWindow.ThemeCycleRequestedByUser += nextTheme =>
+            {
+                _ = App.ViewModel.SetOverlayThemeQuickAsync(nextTheme);
             };
 
             App.ViewModel.SubtitleChangedForOverlay += sub =>
@@ -305,10 +313,7 @@ public sealed partial class MainWindow : Window
             _overlayBoundsDebounceCts = null;
             _overlayWindow?.Close();
             _overlayWindow = null;
-            if (_mainShellStarted)
-            {
-                await App.ViewModel.ShutdownAsync();
-            }
+            await App.ViewModel.ShutdownAsync();
         }
         finally
         {

@@ -106,6 +106,16 @@ public sealed partial class TranslatePage : Page
         await ViewModel.SetOverlayMoveModeAsync(allowMove: true);
     }
 
+    private async void CycleOverlayThemeBtn_Click(object sender, RoutedEventArgs e)
+    {
+        await ViewModel.CycleOverlayThemeQuickAsync();
+    }
+
+    private async void ResetOverlayPosBtn_Click(object sender, RoutedEventArgs e)
+    {
+        await ViewModel.ResetOverlayPositionToBottomCenterAsync();
+    }
+
     private async void QuickTtsToggle_Click(object sender, RoutedEventArgs e)
     {
         await ViewModel.SetTtsEnabledQuickAsync(!ViewModel.IsTtsEnabled);

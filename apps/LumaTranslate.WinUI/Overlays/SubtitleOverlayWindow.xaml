@@ -6,88 +6,200 @@
     Title="Phụ đề LumaTranslate">
 
     <Grid
-        x:Name="OverlayRoot"
-        Background="#DC141821"
-        BorderBrush="#55FFFFFF"
-        BorderThickness="1"
-        CornerRadius="10"
+        x:Name="OuterHitSurface"
+        Padding="6"
+        Background="#01000000"
         PointerCanceled="OverlayRoot_PointerReleased"
+        PointerEntered="OuterHitSurface_PointerEntered"
+        PointerExited="OuterHitSurface_PointerExited"
         PointerMoved="OverlayRoot_PointerMoved"
         PointerPressed="OverlayRoot_PointerPressed"
         PointerReleased="OverlayRoot_PointerReleased">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-        </Grid.RowDefinitions>
 
+        <!-- Main Decorative Card (transparent in 'transparent_clean' mode, themed in Anime/Cyber/Classic) -->
         <Grid
-            x:Name="DragToolbar"
-            Grid.Row="0"
-            Padding="14,8,10,6"
-            Background="#CC0F172A"
-            BorderBrush="#5538BDF8"
-            BorderThickness="0,0,0,1"
-            ColumnSpacing="10"
-            Visibility="Collapsed">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-            <TextBlock
-                Grid.Column="0"
-                VerticalAlignment="Center"
-                FontSize="12"
-                FontWeight="SemiBold"
-                Foreground="#FF7DD3FC"
-                Text="✥ Giữ chuột kéo khung này để đổi chỗ Vietsub • Kéo góc phải dưới ↘ để đổi kích thước"
-                TextTrimming="CharacterEllipsis" />
-            <Button
-                x:Name="LockOverlayBtn"
-                Grid.Column="1"
-                Padding="10,4"
-                AutomationProperties.AutomationId="LockOverlayInlineButton"
-                Click="LockOverlayBtn_Click"
-                Content="✓ Khóa vị trí"
-                FontSize="12" />
-        </Grid>
+            x:Name="OverlayRoot"
+            Background="#C8141821"
+            BorderBrush="#55FFFFFF"
+            BorderThickness="1"
+            CornerRadius="12">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
 
-        <Grid Grid.Row="1" Padding="20,12">
-            <TextBlock
-                x:Name="VietnameseSubtitleText"
-                VerticalAlignment="Center"
-                AutomationProperties.AutomationId="OverlaySubtitleTextBlock"
-                FontFamily="Segoe UI Variable Display"
-                FontSize="24"
-                FontWeight="SemiBold"
-                Foreground="#FFF8FAFC"
-                LineStackingStrategy="BlockLineHeight"
-                Text="Phụ đề tiếng Việt sẽ hiển thị tại đây khi bắt đầu dịch."
-                TextAlignment="Center"
-                TextWrapping="WrapWholeWords" />
-        </Grid>
+            <!-- Interactive Drag & Theme Quick-Bar (visible when unlocked) -->
+            <Grid
+                x:Name="DragToolbar"
+                Grid.Row="0"
+                Padding="12,6,8,6"
+                Background="#D80F172A"
+                BorderBrush="#4438BDF8"
+                BorderThickness="0,0,0,1"
+                ColumnSpacing="8"
+                CornerRadius="10,10,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock
+                    x:Name="DragHintText"
+                    Grid.Column="0"
+                    VerticalAlignment="Center"
+                    FontSize="12"
+                    FontWeight="SemiBold"
+                    Foreground="#FF7DD3FC"
+                    Text="✥ Kéo bất kỳ đâu để di chuyển • Kéo góc ↘ đổi cỡ"
+                    TextTrimming="CharacterEllipsis" />
+                <Button
+                    x:Name="CycleThemeBtn"
+                    Grid.Column="1"
+                    Padding="8,3"
+                    AutomationProperties.AutomationId="CycleOverlayThemeInlineButton"
+                    Click="CycleThemeBtn_Click"
+                    Content="🎨 Đổi kiểu khung"
+                    FontSize="11.5"
+                    ToolTipService.ToolTip="Đổi nhanh phong cách trang trí: Cổ điển • Trong suốt • Cuti Anime 🌸 • Neon ⚡ • Điện ảnh 🎬" />
+                <Button
+                    x:Name="LockOverlayBtn"
+                    Grid.Column="2"
+                    Padding="10,3"
+                    AutomationProperties.AutomationId="LockOverlayInlineButton"
+                    Click="LockOverlayBtn_Click"
+                    Content="📌 Khóa xuyên chuột"
+                    FontSize="11.5"
+                    ToolTipService.ToolTip="Cố định vị trí và cho phép nhấp chuột xuyên qua khung Vietsub khi chơi game/xem phim" />
+            </Grid>
 
-        <Border
-            x:Name="ResizeGrip"
-            Grid.RowSpan="2"
-            Width="26"
-            Height="26"
-            HorizontalAlignment="Right"
-            VerticalAlignment="Bottom"
-            Background="#990284C7"
-            CornerRadius="6,0,9,0"
-            PointerCanceled="ResizeGrip_PointerReleased"
-            PointerMoved="ResizeGrip_PointerMoved"
-            PointerPressed="ResizeGrip_PointerPressed"
-            PointerReleased="ResizeGrip_PointerReleased"
-            ToolTipService.ToolTip="Giữ và kéo để thay đổi kích thước khung Vietsub"
-            Visibility="Collapsed">
-            <TextBlock
-                HorizontalAlignment="Center"
-                VerticalAlignment="Center"
-                FontSize="13"
-                FontWeight="Bold"
-                Foreground="#FFF8FAFC"
-                Text="↘" />
-        </Border>
+            <!-- Decorative Anime / Cyber Header Accents -->
+            <Grid
+                x:Name="DecorAccentsLayer"
+                Grid.Row="1"
+                Padding="14,6,14,6"
+                IsHitTestVisible="False"
+                Visibility="Collapsed">
+                <Border
+                    x:Name="DecorLeftBadge"
+                    Padding="10,2"
+                    HorizontalAlignment="Left"
+                    VerticalAlignment="Top"
+                    Background="#E6EC4899"
+                    CornerRadius="10">
+                    <TextBlock
+                        x:Name="DecorLeftBadgeText"
+                        FontSize="11"
+                        FontWeight="Bold"
+                        Foreground="#FFFFFFFF"
+                        Text="🌸 Vietsub ✦" />
+                </Border>
+                <TextBlock
+                    x:Name="DecorRightSparkle"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Top"
+                    FontSize="13"
+                    FontWeight="SemiBold"
+                    Foreground="#FFF9A8D4"
+                    Text="✧ ♡ ✧" />
+                <TextBlock
+                    x:Name="DecorBottomCorner"
+                    HorizontalAlignment="Left"
+                    VerticalAlignment="Bottom"
+                    FontSize="11"
+                    Foreground="#CCF9A8D4"
+                    Text="✦ ── ❀" />
+            </Grid>
+
+            <!-- Crisp Outlined Vietnamese Subtitle Text (readable even on 0% transparent background!) -->
+            <Grid Grid.Row="1" Padding="20,12" IsHitTestVisible="False">
+                <!-- 4-way crisp outline shadows for transparent & bright-scene readability -->
+                <TextBlock
+                    x:Name="OutlineTopLeft"
+                    Margin="-1.5,-1.5,1.5,1.5"
+                    VerticalAlignment="Center"
+                    FontFamily="Segoe UI Variable Display"
+                    FontSize="24"
+                    FontWeight="SemiBold"
+                    Foreground="#E805070B"
+                    LineStackingStrategy="BlockLineHeight"
+                    Text="Phụ đề tiếng Việt sẽ hiển thị tại đây khi bắt đầu dịch."
+                    TextAlignment="Center"
+                    TextWrapping="WrapWholeWords" />
+                <TextBlock
+                    x:Name="OutlineBottomRight"
+                    Margin="1.8,1.8,-1.8,-1.8"
+                    VerticalAlignment="Center"
+                    FontFamily="Segoe UI Variable Display"
+                    FontSize="24"
+                    FontWeight="SemiBold"
+                    Foreground="#EC05070B"
+                    LineStackingStrategy="BlockLineHeight"
+                    Text="Phụ đề tiếng Việt sẽ hiển thị tại đây khi bắt đầu dịch."
+                    TextAlignment="Center"
+                    TextWrapping="WrapWholeWords" />
+                <TextBlock
+                    x:Name="OutlineTopRight"
+                    Margin="1.5,-1.5,-1.5,1.5"
+                    VerticalAlignment="Center"
+                    FontFamily="Segoe UI Variable Display"
+                    FontSize="24"
+                    FontWeight="SemiBold"
+                    Foreground="#E805070B"
+                    LineStackingStrategy="BlockLineHeight"
+                    Text="Phụ đề tiếng Việt sẽ hiển thị tại đây khi bắt đầu dịch."
+                    TextAlignment="Center"
+                    TextWrapping="WrapWholeWords" />
+                <TextBlock
+                    x:Name="OutlineBottomLeft"
+                    Margin="-1.5,1.5,1.5,-1.5"
+                    VerticalAlignment="Center"
+                    FontFamily="Segoe UI Variable Display"
+                    FontSize="24"
+                    FontWeight="SemiBold"
+                    Foreground="#E805070B"
+                    LineStackingStrategy="BlockLineHeight"
+                    Text="Phụ đề tiếng Việt sẽ hiển thị tại đây khi bắt đầu dịch."
+                    TextAlignment="Center"
+                    TextWrapping="WrapWholeWords" />
+
+                <!-- Primary Foreground Subtitle -->
+                <TextBlock
+                    x:Name="VietnameseSubtitleText"
+                    VerticalAlignment="Center"
+                    AutomationProperties.AutomationId="OverlaySubtitleTextBlock"
+                    FontFamily="Segoe UI Variable Display"
+                    FontSize="24"
+                    FontWeight="SemiBold"
+                    Foreground="#FFF8FAFC"
+                    LineStackingStrategy="BlockLineHeight"
+                    Text="Phụ đề tiếng Việt sẽ hiển thị tại đây khi bắt đầu dịch."
+                    TextAlignment="Center"
+                    TextWrapping="WrapWholeWords" />
+            </Grid>
+
+            <!-- Bottom-Right Resize Grip (visible when unlocked) -->
+            <Border
+                x:Name="ResizeGrip"
+                Grid.RowSpan="2"
+                Width="26"
+                Height="26"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Bottom"
+                Background="#CC0284C7"
+                CornerRadius="8,0,10,0"
+                PointerCanceled="ResizeGrip_PointerReleased"
+                PointerMoved="ResizeGrip_PointerMoved"
+                PointerPressed="ResizeGrip_PointerPressed"
+                PointerReleased="ResizeGrip_PointerReleased"
+                ToolTipService.ToolTip="Giữ và kéo để thay đổi kích thước khung Vietsub">
+                <TextBlock
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    FontSize="13"
+                    FontWeight="Bold"
+                    Foreground="#FFF8FAFC"
+                    Text="↘" />
+            </Border>
+        </Grid>
     </Grid>
 </Window>

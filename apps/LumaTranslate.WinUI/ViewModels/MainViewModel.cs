@@ -22,6 +22,21 @@ public sealed record TtsModeOption(string Id, string DisplayVi)
     public override string ToString() => DisplayVi;
 }
 
+public sealed record OverlayThemeOption(string Id, string DisplayVi)
+{
+    public override string ToString() => DisplayVi;
+}
+
+public sealed record OverlayTextColorOption(string Id, string DisplayVi)
+{
+    public override string ToString() => DisplayVi;
+}
+
+public sealed record AudioOutputOption(string Id, string DisplayVi)
+{
+    public override string ToString() => DisplayVi;
+}
+
 public sealed class RegionItemViewModel : INotifyPropertyChanged
 {
     private CaptureRegionDto _dto;
@@ -119,12 +134,30 @@ public sealed class MainViewModel : INotifyPropertyChanged
         new("cpu", "VieNeu-TTS Cục bộ — CPU (ONNX Runtime)"),
     ];
 
+    public static IReadOnlyList<OverlayThemeOption> SupportedOverlayThemes { get; } =
+    [
+        new("classic_dark", "Cổ điển tối giản (Nền tối dịu mắt)"),
+        new("transparent_clean", "Trong suốt hoàn toàn (Bỏ hộp đen xung quanh)"),
+        new("anime_cute", "Cuti Anime / Kawaii 🌸✨ (Viền hồng phấn dễ thương)"),
+        new("cyber_neon", "Neon Gaming ⚡ (Viền phát sáng Cyberpunk)"),
+        new("cinema_gold", "Điện ảnh Vàng ấm 🎬 (Chữ vàng rạp phim)"),
+    ];
+
+    public static IReadOnlyList<OverlayTextColorOption> SupportedOverlayTextColors { get; } =
+    [
+        new("white", "Trắng sáng sắc nét (Mặc định)"),
+        new("warm_gold", "Vàng ấm điện ảnh"),
+        new("sakura_pink", "Hồng phấn Kawaii"),
+        new("mint_cyan", "Xanh ngọc dịu mắt"),
+    ];
+
     private readonly BackendProcessManager _processManager = new();
     private readonly BackendIpcClient _ipcClient = new();
     private DispatcherQueue? _dispatcher;
     private AppSettingsDto _settings = new();
     private OverlaySettingsDto? _lastAppliedOverlaySettings;
     private List<MonitorInfoDto> _monitors = [];
+    private bool _shutdownCompleted;
 
     private bool _isConnected;
     private bool _monitoringActive;
@@ -144,6 +177,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public ObservableCollection<RegionItemViewModel> Regions { get; } = [];
     public ObservableCollection<HistoryItemViewModel> HistoryItems { get; } = [];
+    public ObservableCollection<AudioOutputOption> AudioDevices { get; } =
+    [
+        new(string.Empty, "Thiết bị mặc định của Windows"),
+    ];
 
     public MainViewModel()
     {
@@ -156,6 +193,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public event Action<SubtitleEventDto>? SubtitleChangedForOverlay;
     public event Action<OverlaySettingsDto>? OverlaySettingsChanged;
+    public event Action? AudioDevicesUpdated;
 
     public BackendIpcClient Ipc => _ipcClient;
     public IReadOnlyList<MonitorInfoDto> Monitors => _monitors;
@@ -327,11 +365,13 @@ public sealed class MainViewModel : INotifyPropertyChanged
         MonitoringActive = snap.MonitoringActive;
         _monitors = snap.Monitors;
         _settings = snap.Settings;
+        SyncAudioDevices(snap.AudioDevices);
         OnPropertyChanged(nameof(NeedsCloudConsent));
         OnPropertyChanged(nameof(Settings));
         OnPropertyChanged(nameof(IsOverlayMoveMode));
         OnPropertyChanged(nameof(MoveOverlayButtonText));
         OnPropertyChanged(nameof(IsTtsEnabled));
+        OnPropertyChanged(nameof(CurrentOverlayThemeDisplay));
 
         // Sync region collection preserving UI selection where possible
         var incomingById = snap.Regions.ToDictionary(r => r.Id);
@@ -554,6 +594,153 @@ public sealed class MainViewModel : INotifyPropertyChanged
         await AddOrUpdateRegionAsync(updated);
     }
 
+    public string CurrentOverlayThemeDisplay =>
+        SupportedOverlayThemes
+            .FirstOrDefault(t => string.Equals(t.Id, _settings.Overlay.Theme, StringComparison.OrdinalIgnoreCase))
+            ?.DisplayVi
+        ?? SupportedOverlayThemes[0].DisplayVi;
+
+    private void SyncAudioDevices(IReadOnlyList<AudioOutputDeviceDto>? devices)
+    {
+        var desired = new List<AudioOutputOption>
+        {
+            new(string.Empty, "Thiết bị mặc định của Windows"),
+        };
+
+        if (devices is not null)
+        {
+            foreach (var d in devices)
+            {
+                if (string.IsNullOrWhiteSpace(d.Id))
+                {
+                    continue;
+                }
+                string label = d.IsDefault
+                    ? $"🔊 {d.Name} (Đang là mặc định hệ thống)"
+                    : $"🔈 {d.Name}";
+                desired.Add(new AudioOutputOption(d.Id, label));
+            }
+        }
+
+        // Preserve any saved device name even if temporarily unplugged
+        if (!string.IsNullOrWhiteSpace(_settings.AudioOutputDevice)
+            && !desired.Any(o => string.Equals(o.Id, _settings.AudioOutputDevice, StringComparison.OrdinalIgnoreCase)))
+        {
+            desired.Add(new AudioOutputOption(_settings.AudioOutputDevice, $"🔈 {_settings.AudioOutputDevice} (Đã lưu)"));
+        }
+
+        bool changed = desired.Count != AudioDevices.Count
+            || desired.Zip(AudioDevices).Any(pair => pair.First != pair.Second);
+
+        if (changed)
+        {
+            AudioDevices.Clear();
+            foreach (var item in desired)
+            {
+                AudioDevices.Add(item);
+            }
+        }
+        AudioDevicesUpdated?.Invoke();
+    }
+
+    public async Task RefreshAudioDevicesAsync()
+    {
+        try
+        {
+            IpcServerEnvelope resp = await _ipcClient.ListAudioDevicesAsync();
+            if (resp.Ok == true && resp.AudioDevices is not null)
+            {
+                EnqueueUi(() => SyncAudioDevices(resp.AudioDevices));
+            }
+        }
+        catch (Exception ex)
+        {
+            ShowBanner($"Không thể làm mới danh sách loa/tai nghe: {ex.Message}", isError: true);
+        }
+    }
+
+    public async Task RestartBackendIfEnvironmentChangedAsync()
+    {
+        await _processManager.RestartIfEnvironmentChangedAsync(_ipcClient);
+    }
+
+    public void PreviewOverlaySettings(OverlaySettingsDto preview)
+    {
+        App.MainWindowInstance?.SetSubtitleOverlayVisibility(true);
+        _lastAppliedOverlaySettings = preview.Clone();
+        OverlaySettingsChanged?.Invoke(preview.Clone());
+    }
+
+    public async Task SetOverlayThemeQuickAsync(string themeId)
+    {
+        _settings.Overlay.Theme = themeId;
+        App.MainWindowInstance?.SetSubtitleOverlayVisibility(true);
+        _lastAppliedOverlaySettings = _settings.Overlay.Clone();
+        OnPropertyChanged(nameof(CurrentOverlayThemeDisplay));
+        OverlaySettingsChanged?.Invoke(_settings.Overlay.Clone());
+
+        string themeLabel = SupportedOverlayThemes
+            .FirstOrDefault(t => string.Equals(t.Id, themeId, StringComparison.OrdinalIgnoreCase))
+            ?.DisplayVi ?? themeId;
+        await SaveSettingsAsync(_settings, $"Đã đổi phong cách khung Vietsub: {themeLabel}");
+    }
+
+    public async Task CycleOverlayThemeQuickAsync()
+    {
+        int idx = 0;
+        for (int i = 0; i < SupportedOverlayThemes.Count; i++)
+        {
+            if (string.Equals(SupportedOverlayThemes[i].Id, _settings.Overlay.Theme, StringComparison.OrdinalIgnoreCase))
+            {
+                idx = i;
+                break;
+            }
+        }
+        string nextTheme = SupportedOverlayThemes[(idx + 1) % SupportedOverlayThemes.Count].Id;
+        await SetOverlayThemeQuickAsync(nextTheme);
+    }
+
+    public async Task ResetOverlayPositionToBottomCenterAsync()
+    {
+        MonitorInfoDto? primary = _monitors.FirstOrDefault(m => m.IsPrimary) ?? _monitors.FirstOrDefault();
+        int monX;
+        int monY;
+        int monW;
+        int monH;
+        if (primary is not null && primary.Width > 200 && primary.Height > 200)
+        {
+            monX = primary.X;
+            monY = primary.Y;
+            monW = (int)primary.Width;
+            monH = (int)primary.Height;
+        }
+        else
+        {
+            (monX, monY, monW, monH) = Win32WindowInterop.GetVirtualScreenBounds();
+        }
+
+        uint targetW = (uint)Math.Clamp(monW - 360, 520, 960);
+        uint targetH = 152u;
+        int targetX = monX + Math.Max(20, (monW - (int)targetW) / 2);
+        int targetY = monY + Math.Max(60, monH - (int)targetH - 110);
+
+        _settings.Overlay.X = targetX;
+        _settings.Overlay.Y = targetY;
+        _settings.Overlay.Width = targetW;
+        _settings.Overlay.Height = targetH;
+        _settings.Overlay.LockedClickThrough = false;
+
+        App.MainWindowInstance?.SetSubtitleOverlayVisibility(true);
+        _lastAppliedOverlaySettings = _settings.Overlay.Clone();
+        OnPropertyChanged(nameof(IsOverlayMoveMode));
+        OnPropertyChanged(nameof(MoveOverlayButtonText));
+        OverlaySettingsChanged?.Invoke(_settings.Overlay.Clone());
+
+        await SaveSettingsAsync(
+            _settings,
+            "Đã đưa khung Vietsub về chính giữa phía dưới màn hình và mở khóa để bạn tự do kéo thả!");
+    }
+
     public async Task SetOverlayMoveModeAsync(bool allowMove)
     {
         _settings.Overlay.LockedClickThrough = !allowMove;
@@ -567,7 +754,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         OverlaySettingsChanged?.Invoke(_settings.Overlay.Clone());
 
         string notice = allowMove
-            ? "Đã mở khóa khung Vietsub: hãy giữ chuột kéo khung trên màn hình hoặc kéo góc ↘ để đổi kích thước, sau đó nhấn '✓ Khóa vị trí'."
+            ? "Đã mở khóa khung Vietsub: giữ chuột bất kỳ đâu trên khung để kéo di chuyển hoặc kéo góc ↘ để đổi cỡ!"
             : "Đã khóa cố định vị trí khung Vietsub (chế độ xuyên chuột).";
         await SaveSettingsAsync(_settings, notice);
     }
@@ -583,20 +770,40 @@ public sealed class MainViewModel : INotifyPropertyChanged
         await SaveSettingsAsync(_settings);
     }
 
-    public async Task<(bool Ok, string MessageVi)> TestTtsPlaybackAsync(string? sampleText = null)
+    public async Task<(bool Ok, string MessageVi)> TestTtsPlaybackAsync(
+        string? sampleText = null,
+        string? deviceOverride = null,
+        float? volumeOverride = null,
+        string? modeOverride = null,
+        bool chimeOnly = false)
     {
         try
         {
-            IpcServerEnvelope resp = await _ipcClient.TestTtsAsync(sampleText);
+            string? wireDevice = deviceOverride is null
+                ? null
+                : (string.IsNullOrWhiteSpace(deviceOverride) ? "default" : deviceOverride);
+
+            IpcServerEnvelope resp = await _ipcClient.TestTtsAsync(
+                sampleText,
+                wireDevice,
+                volumeOverride,
+                modeOverride,
+                chimeOnly);
+
             if (resp.Ok == true)
             {
-                return (true, "Đang phát giọng đọc tiếng Việt thử nghiệm qua loa/tai nghe mặc định.");
+                string targetLabel = string.IsNullOrWhiteSpace(deviceOverride)
+                    ? "thiết bị mặc định của Windows"
+                    : deviceOverride;
+                return chimeOnly
+                    ? (true, $"Đang phát âm báo kiểm tra ra: {targetLabel}.")
+                    : (true, $"Đang phát giọng đọc tiếng Việt thử nghiệm ra: {targetLabel}.");
             }
-            return (false, resp.Error ?? "Không thể phát giọng đọc thử nghiệm.");
+            return (false, resp.Error ?? "Không thể phát âm thanh thử nghiệm.");
         }
         catch (Exception ex)
         {
-            return (false, $"Lỗi kiểm tra TTS: {ex.Message}");
+            return (false, $"Lỗi kiểm tra âm thanh đầu ra: {ex.Message}");
         }
     }
 
@@ -716,6 +923,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public async Task ShutdownAsync()
     {
+        if (_shutdownCompleted)
+        {
+            return;
+        }
+        _shutdownCompleted = true;
         await _ipcClient.RequestBackendShutdownAsync();
         await _ipcClient.DisposeAsync();
         await _processManager.ShutdownAsync();

@@ -114,6 +114,13 @@ pub struct MonitorInfo {
     pub is_primary: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AudioOutputDeviceInfo {
+    pub id: String,
+    pub name: String,
+    pub is_default: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OverlaySettings {
@@ -124,18 +131,26 @@ pub struct OverlaySettings {
     pub width: u32,
     pub height: u32,
     pub locked_click_through: bool,
+    pub theme: String,
+    pub background_opacity: f64,
+    pub show_border: bool,
+    pub text_color: String,
 }
 
 impl Default for OverlaySettings {
     fn default() -> Self {
         Self {
             font_size: 24.0,
-            opacity: 0.85,
+            opacity: 0.95,
             x: 260,
             y: 780,
             width: 960,
-            height: 150,
-            locked_click_through: true,
+            height: 155,
+            locked_click_through: false,
+            theme: "classic_dark".to_string(),
+            background_opacity: 0.78,
+            show_border: true,
+            text_color: "white".to_string(),
         }
     }
 }
@@ -173,6 +188,8 @@ pub struct AppSettings {
     pub tts_enabled: bool,
     pub tts_volume: f32,
     pub tts_execution_mode: TtsExecutionMode,
+    #[serde(default)]
+    pub audio_output_device: Option<String>,
     pub overlay: OverlaySettings,
 }
 
@@ -187,6 +204,7 @@ impl Default for AppSettings {
             tts_enabled: true,
             tts_volume: 1.0,
             tts_execution_mode: TtsExecutionMode::EdgeHoaiMy,
+            audio_output_device: None,
             overlay: OverlaySettings::default(),
         }
     }
@@ -283,4 +301,6 @@ pub struct AppStateSnapshot {
     pub current_subtitle: Option<SubtitleEvent>,
     pub provider_status: String,
     pub overlay_capture_excluded: bool,
+    #[serde(default)]
+    pub audio_devices: Vec<AudioOutputDeviceInfo>,
 }

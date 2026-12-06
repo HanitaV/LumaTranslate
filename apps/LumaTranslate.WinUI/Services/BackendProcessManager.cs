@@ -5,6 +5,8 @@ namespace LumaTranslate_WinUI.Services;
 public sealed class BackendProcessManager : IDisposable
 {
     private Process? _backendProcess;
+    private string? _launchedOcrPython;
+    private string? _launchedTtsPython;
     private bool _disposed;
 
     public string PipeName { get; }
@@ -64,8 +66,66 @@ public sealed class BackendProcessManager : IDisposable
             psi.ArgumentList.Add(env.TtsPythonExe);
         }
 
+        _launchedOcrPython = env.OcrPythonExe;
+        _launchedTtsPython = env.TtsPythonExe;
         _backendProcess = Process.Start(psi);
         return _backendProcess is not null;
+    }
+
+    public async Task RestartIfEnvironmentChangedAsync(BackendIpcClient ipcClient)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        ResolvedEnvironmentPaths env = EnvironmentBootstrapService.InspectEnvironment();
+        bool changed = !string.Equals(_launchedOcrPython ?? string.Empty, env.OcrPythonExe ?? string.Empty, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(_launchedTtsPython ?? string.Empty, env.TtsPythonExe ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+        if (!changed && _backendProcess is { HasExited: false })
+        {
+            return;
+        }
+
+        try
+        {
+            await ipcClient.RequestBackendShutdownAsync().ConfigureAwait(false);
+        }
+        catch
+        {
+        }
+
+        Process? proc = _backendProcess;
+        _backendProcess = null;
+        if (proc is not null)
+        {
+            try
+            {
+                if (!proc.HasExited)
+                {
+                    using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(1200));
+                    try
+                    {
+                        await proc.WaitForExitAsync(cts.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        proc.Kill(entireProcessTree: true);
+                    }
+                }
+            }
+            catch
+            {
+            }
+            finally
+            {
+                proc.Dispose();
+            }
+        }
+
+        await Task.Delay(180).ConfigureAwait(false);
+        EnsureBackendRunning();
     }
 
     public static string? DiscoverBackendExecutable()

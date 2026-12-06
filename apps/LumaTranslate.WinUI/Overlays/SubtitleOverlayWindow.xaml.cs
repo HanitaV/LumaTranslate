@@ -1,5 +1,6 @@
 using LumaTranslate_WinUI.Services;
 using Microsoft.UI;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Input;
@@ -10,15 +11,44 @@ using WinRT.Interop;
 
 namespace LumaTranslate_WinUI.Overlays;
 
+public sealed partial class TransparentWindowBackdrop : SystemBackdrop
+{
+    private static Windows.UI.Composition.Compositor? s_sysCompositor;
+    private Windows.UI.Composition.CompositionColorBrush? _transparentBrush;
+
+    protected override void OnTargetConnected(ICompositionSupportsSystemBackdrop connectedTarget, XamlRoot xamlRoot)
+    {
+        base.OnTargetConnected(connectedTarget, xamlRoot);
+        s_sysCompositor ??= new Windows.UI.Composition.Compositor();
+        _transparentBrush ??= s_sysCompositor.CreateColorBrush(Color.FromArgb(0, 0, 0, 0));
+        connectedTarget.SystemBackdrop = _transparentBrush;
+    }
+
+    protected override void OnTargetDisconnected(ICompositionSupportsSystemBackdrop disconnectedTarget)
+    {
+        disconnectedTarget.SystemBackdrop = null;
+        _transparentBrush?.Dispose();
+        _transparentBrush = null;
+        base.OnTargetDisconnected(disconnectedTarget);
+    }
+}
+
 public sealed partial class SubtitleOverlayWindow : Window
 {
-    private static readonly SolidColorBrush LockedBorderBrush = new(Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF));
-    private static readonly SolidColorBrush UnlockedBorderBrush = new(Color.FromArgb(0xFF, 0x38, 0xBD, 0xF8));
+    private static readonly string[] ThemeCycleOrder =
+    [
+        "classic_dark",
+        "transparent_clean",
+        "anime_cute",
+        "cyber_neon",
+        "cinema_gold",
+    ];
 
     private readonly nint _hwnd;
-    private bool _lockedClickThrough = true;
+    private bool _lockedClickThrough;
     private bool _captureExcluded;
     private bool _isApplyingSettings;
+    private string _currentTheme = "classic_dark";
 
     private bool _isDraggingMove;
     private bool _isDraggingResize;
@@ -31,10 +61,12 @@ public sealed partial class SubtitleOverlayWindow : Window
 
     public event Action<int, int, uint, uint>? BoundsChangedByUser;
     public event Action? LockRequestedByUser;
+    public event Action<string>? ThemeCycleRequestedByUser;
 
     public SubtitleOverlayWindow()
     {
         InitializeComponent();
+        SystemBackdrop = new TransparentWindowBackdrop();
 
         _hwnd = WindowNative.GetWindowHandle(this);
         if (AppWindow.Presenter is OverlappedPresenter presenter)
@@ -48,7 +80,7 @@ public sealed partial class SubtitleOverlayWindow : Window
         AppWindow.Changed += OnAppWindowChanged;
 
         _captureExcluded = Win32WindowInterop.TryExcludeFromCapture(_hwnd);
-        Win32WindowInterop.ConfigureSubtitleOverlayStyles(_hwnd, clickThrough: true, opacity: 0.88);
+        Win32WindowInterop.ConfigureSubtitleOverlayStyles(_hwnd, clickThrough: false, opacity: 0.95);
     }
 
     public void ApplySettings(OverlaySettingsDto settings)
@@ -57,12 +89,21 @@ public sealed partial class SubtitleOverlayWindow : Window
         try
         {
             _lockedClickThrough = settings.LockedClickThrough;
-            VietnameseSubtitleText.FontSize = Math.Clamp(settings.FontSize, 14.0, 56.0);
+            _currentTheme = string.IsNullOrWhiteSpace(settings.Theme) ? "classic_dark" : settings.Theme.Trim().ToLowerInvariant();
+
+            double fontSize = Math.Clamp(settings.FontSize, 14.0, 56.0);
+            VietnameseSubtitleText.FontSize = fontSize;
+            OutlineTopLeft.FontSize = fontSize;
+            OutlineBottomRight.FontSize = fontSize;
+            OutlineTopRight.FontSize = fontSize;
+            OutlineBottomLeft.FontSize = fontSize;
 
             DragToolbar.Visibility = _lockedClickThrough ? Visibility.Collapsed : Visibility.Visible;
             ResizeGrip.Visibility = _lockedClickThrough ? Visibility.Collapsed : Visibility.Visible;
-            OverlayRoot.BorderBrush = _lockedClickThrough ? LockedBorderBrush : UnlockedBorderBrush;
-            OverlayRoot.BorderThickness = _lockedClickThrough ? new Thickness(1) : new Thickness(2);
+            OuterHitSurface.Background = new SolidColorBrush(
+                _lockedClickThrough ? Color.FromArgb(0x00, 0, 0, 0) : Color.FromArgb(0x03, 0, 0, 0));
+
+            ApplyVisualTheme(settings);
 
             int targetW = (int)Math.Clamp(settings.Width, 320u, 3840u);
             int targetH = (int)Math.Clamp(settings.Height, 80u, 900u);
@@ -77,12 +118,121 @@ public sealed partial class SubtitleOverlayWindow : Window
             Win32WindowInterop.ConfigureSubtitleOverlayStyles(
                 _hwnd,
                 clickThrough: _lockedClickThrough,
-                opacity: Math.Clamp(settings.Opacity, 0.30, 1.0));
+                opacity: Math.Clamp(settings.Opacity, 0.35, 1.0));
         }
         finally
         {
             _isApplyingSettings = false;
         }
+    }
+
+    private void ApplyVisualTheme(OverlaySettingsDto settings)
+    {
+        double bgOpacity = Math.Clamp(settings.BackgroundOpacity, 0.0, 1.0);
+        byte bgAlpha = (byte)Math.Clamp(Math.Round(bgOpacity * 255.0), 0.0, 255.0);
+        bool showBorder = settings.ShowBorder;
+
+        Color textColor = ResolveTextColor(settings.TextColor, _currentTheme);
+        VietnameseSubtitleText.Foreground = new SolidColorBrush(textColor);
+
+        switch (_currentTheme)
+        {
+            case "transparent_clean":
+                // Zero dark box around subtitle — pure floating outlined text!
+                OverlayRoot.Background = new SolidColorBrush(
+                    _lockedClickThrough ? Color.FromArgb(0x00, 0, 0, 0) : Color.FromArgb(0x18, 0x0F, 0x17, 0x2A));
+                OverlayRoot.BorderBrush = new SolidColorBrush(
+                    _lockedClickThrough ? Color.FromArgb(0x00, 0, 0, 0) : Color.FromArgb(0x88, 0x38, 0xBD, 0xF8));
+                OverlayRoot.BorderThickness = _lockedClickThrough ? new Thickness(0) : new Thickness(1.5);
+                OverlayRoot.CornerRadius = new CornerRadius(12);
+                DecorAccentsLayer.Visibility = Visibility.Collapsed;
+                SetOutlineColor(Color.FromArgb(0xF2, 0x05, 0x07, 0x0B));
+                break;
+
+            case "anime_cute":
+                byte animeAlpha = bgAlpha == 0 ? (byte)0x00 : Math.Max(bgAlpha, (byte)0x78);
+                OverlayRoot.Background = new SolidColorBrush(Color.FromArgb(animeAlpha, 0x2A, 0x16, 0x30));
+                OverlayRoot.BorderBrush = new SolidColorBrush(
+                    showBorder ? Color.FromArgb(0xEE, 0xF4, 0x72, 0xB6) : Color.FromArgb(0x00, 0, 0, 0));
+                OverlayRoot.BorderThickness = showBorder ? new Thickness(2.5) : new Thickness(0);
+                OverlayRoot.CornerRadius = new CornerRadius(20);
+                DecorAccentsLayer.Visibility = showBorder ? Visibility.Visible : Visibility.Collapsed;
+                DecorLeftBadge.Background = new SolidColorBrush(Color.FromArgb(0xE6, 0xEC, 0x48, 0x99));
+                DecorLeftBadgeText.Text = "🌸 Vietsub ✦";
+                DecorRightSparkle.Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0xF9, 0xA8, 0xD4));
+                DecorRightSparkle.Text = "✧ ♡ ✧";
+                DecorBottomCorner.Foreground = new SolidColorBrush(Color.FromArgb(0xCC, 0xF9, 0xA8, 0xD4));
+                DecorBottomCorner.Text = "✦ ── ❀";
+                SetOutlineColor(Color.FromArgb(0xE0, 0x23, 0x09, 0x26));
+                break;
+
+            case "cyber_neon":
+                byte cyberAlpha = bgAlpha == 0 ? (byte)0x00 : Math.Max(bgAlpha, (byte)0x70);
+                OverlayRoot.Background = new SolidColorBrush(Color.FromArgb(cyberAlpha, 0x09, 0x11, 0x22));
+                OverlayRoot.BorderBrush = new SolidColorBrush(
+                    showBorder ? Color.FromArgb(0xF0, 0x22, 0xD3, 0xEE) : Color.FromArgb(0x00, 0, 0, 0));
+                OverlayRoot.BorderThickness = showBorder ? new Thickness(2) : new Thickness(0);
+                OverlayRoot.CornerRadius = new CornerRadius(8);
+                DecorAccentsLayer.Visibility = showBorder ? Visibility.Visible : Visibility.Collapsed;
+                DecorLeftBadge.Background = new SolidColorBrush(Color.FromArgb(0xDD, 0x02, 0x84, 0xC7));
+                DecorLeftBadgeText.Text = "⚡ LIVE SUB";
+                DecorRightSparkle.Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0x67, 0xE8, 0xF9));
+                DecorRightSparkle.Text = "◈ ── ◈";
+                DecorBottomCorner.Foreground = new SolidColorBrush(Color.FromArgb(0xBB, 0x38, 0xBD, 0xF8));
+                DecorBottomCorner.Text = "◢◤";
+                SetOutlineColor(Color.FromArgb(0xEB, 0x02, 0x06, 0x17));
+                break;
+
+            case "cinema_gold":
+                OverlayRoot.Background = new SolidColorBrush(Color.FromArgb((byte)(bgAlpha * 0.55), 0x0A, 0x0A, 0x0C));
+                OverlayRoot.BorderBrush = new SolidColorBrush(
+                    !_lockedClickThrough
+                        ? Color.FromArgb(0xAA, 0xFA, 0xCC, 0x15)
+                        : (showBorder ? Color.FromArgb(0x40, 0xFA, 0xCC, 0x15) : Color.FromArgb(0x00, 0, 0, 0)));
+                OverlayRoot.BorderThickness = (showBorder || !_lockedClickThrough) ? new Thickness(1) : new Thickness(0);
+                OverlayRoot.CornerRadius = new CornerRadius(10);
+                DecorAccentsLayer.Visibility = Visibility.Collapsed;
+                SetOutlineColor(Color.FromArgb(0xF5, 0x00, 0x00, 0x00));
+                break;
+
+            default: // classic_dark
+                OverlayRoot.Background = new SolidColorBrush(Color.FromArgb(bgAlpha, 0x14, 0x18, 0x21));
+                OverlayRoot.BorderBrush = new SolidColorBrush(
+                    !_lockedClickThrough
+                        ? Color.FromArgb(0xEE, 0x38, 0xBD, 0xF8)
+                        : (showBorder ? Color.FromArgb(0x50, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x00, 0, 0, 0)));
+                OverlayRoot.BorderThickness = !_lockedClickThrough
+                    ? new Thickness(2)
+                    : (showBorder ? new Thickness(1) : new Thickness(0));
+                OverlayRoot.CornerRadius = new CornerRadius(12);
+                DecorAccentsLayer.Visibility = Visibility.Collapsed;
+                SetOutlineColor(Color.FromArgb(0xDD, 0x05, 0x07, 0x0B));
+                break;
+        }
+    }
+
+    private static Color ResolveTextColor(string? colorId, string theme)
+    {
+        string key = (colorId ?? string.Empty).Trim().ToLowerInvariant();
+        return key switch
+        {
+            "warm_gold" => Color.FromArgb(0xFF, 0xFD, 0xE0, 0x47),
+            "sakura_pink" => Color.FromArgb(0xFF, 0xFD, 0xE7, 0xF3),
+            "mint_cyan" => Color.FromArgb(0xFF, 0xA5, 0xF3, 0xFC),
+            "white" => theme == "cinema_gold"
+                ? Color.FromArgb(0xFF, 0xFD, 0xE0, 0x47)
+                : Color.FromArgb(0xFF, 0xF8, 0xFA, 0xFC),
+            _ => Color.FromArgb(0xFF, 0xF8, 0xFA, 0xFC),
+        };
+    }
+
+    private void SetOutlineColor(Color outline)
+    {
+        var brush = new SolidColorBrush(outline);
+        OutlineTopLeft.Foreground = brush;
+        OutlineBottomRight.Foreground = brush;
+        OutlineTopRight.Foreground = brush;
+        OutlineBottomLeft.Foreground = brush;
     }
 
     public void ShowWithoutStealingFocus()
@@ -108,14 +258,42 @@ public sealed partial class SubtitleOverlayWindow : Window
 
     public void UpdateSubtitleText(string vietnameseText)
     {
-        VietnameseSubtitleText.Text = string.IsNullOrWhiteSpace(vietnameseText)
-            ? string.Empty
-            : vietnameseText;
+        string value = string.IsNullOrWhiteSpace(vietnameseText) ? string.Empty : vietnameseText;
+        VietnameseSubtitleText.Text = value;
+        OutlineTopLeft.Text = value;
+        OutlineBottomRight.Text = value;
+        OutlineTopRight.Text = value;
+        OutlineBottomLeft.Text = value;
+    }
+
+    private void CycleThemeBtn_Click(object sender, RoutedEventArgs e)
+    {
+        int idx = Array.IndexOf(ThemeCycleOrder, _currentTheme);
+        string next = ThemeCycleOrder[(idx + 1) % ThemeCycleOrder.Length];
+        ThemeCycleRequestedByUser?.Invoke(next);
     }
 
     private void LockOverlayBtn_Click(object sender, RoutedEventArgs e)
     {
         LockRequestedByUser?.Invoke();
+    }
+
+    private void OuterHitSurface_PointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_lockedClickThrough)
+        {
+            DragToolbar.Opacity = 1.0;
+            ResizeGrip.Opacity = 1.0;
+        }
+    }
+
+    private void OuterHitSurface_PointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_lockedClickThrough && !_isDraggingMove && !_isDraggingResize)
+        {
+            DragToolbar.Opacity = 0.78;
+            ResizeGrip.Opacity = 0.78;
+        }
     }
 
     private void OverlayRoot_PointerPressed(object sender, PointerRoutedEventArgs e)
@@ -124,7 +302,7 @@ public sealed partial class SubtitleOverlayWindow : Window
         {
             return;
         }
-        if (!e.GetCurrentPoint(OverlayRoot).Properties.IsLeftButtonPressed)
+        if (!e.GetCurrentPoint(OuterHitSurface).Properties.IsLeftButtonPressed)
         {
             return;
         }
@@ -134,7 +312,7 @@ public sealed partial class SubtitleOverlayWindow : Window
         }
         _dragStartPos = AppWindow.Position;
         _isDraggingMove = true;
-        OverlayRoot.CapturePointer(e.Pointer);
+        OuterHitSurface.CapturePointer(e.Pointer);
         e.Handled = true;
     }
 
@@ -161,7 +339,7 @@ public sealed partial class SubtitleOverlayWindow : Window
             return;
         }
         _isDraggingMove = false;
-        OverlayRoot.ReleasePointerCapture(e.Pointer);
+        OuterHitSurface.ReleasePointerCapture(e.Pointer);
         NotifyCurrentBounds();
         e.Handled = true;
     }

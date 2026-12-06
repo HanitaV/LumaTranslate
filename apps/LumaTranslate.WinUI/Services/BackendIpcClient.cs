@@ -257,6 +257,9 @@ public sealed class BackendIpcClient : IAsyncDisposable
     public Task<IpcServerEnvelope> GetStateAsync(CancellationToken ct = default) =>
         SendRequestAsync(new() { ["cmd"] = "get_state" }, ct);
 
+    public Task<IpcServerEnvelope> ListAudioDevicesAsync(CancellationToken ct = default) =>
+        SendRequestAsync(new() { ["cmd"] = "list_audio_devices" }, ct);
+
     public Task<IpcServerEnvelope> UpsertRegionAsync(CaptureRegionDto region, CancellationToken ct = default) =>
         SendRequestAsync(new() { ["cmd"] = "upsert_region", ["region"] = region }, ct);
 
@@ -312,11 +315,19 @@ public sealed class BackendIpcClient : IAsyncDisposable
 
     public Task<IpcServerEnvelope> TestTtsAsync(
         string? text = null,
+        string? deviceOverride = null,
+        float? volumeOverride = null,
+        string? modeOverride = null,
+        bool chimeOnly = false,
         CancellationToken ct = default) =>
         SendRequestAsync(new()
         {
             ["cmd"] = "test_tts",
             ["text"] = string.IsNullOrWhiteSpace(text) ? null : text,
+            ["device_override"] = string.IsNullOrWhiteSpace(deviceOverride) ? null : deviceOverride,
+            ["volume_override"] = volumeOverride,
+            ["mode_override"] = string.IsNullOrWhiteSpace(modeOverride) ? null : modeOverride,
+            ["chime_only"] = chimeOnly ? true : null,
         }, ct);
 
     public Task<IpcServerEnvelope> QueryHistoryAsync(

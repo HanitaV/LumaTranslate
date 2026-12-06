@@ -47,6 +47,14 @@ pub trait SpeechSynthesizer: Send + Sync {
     async fn stop_all(&self);
     async fn set_execution_mode(&self, mode: TtsExecutionMode) -> Result<(), TtsClientError>;
     fn set_volume(&self, volume: f32);
+    fn set_output_device(&self, _device_name: Option<String>) {}
+    fn play_test_chime(
+        &self,
+        _device_override: Option<String>,
+        _volume_override: Option<f32>,
+    ) -> Result<(), TtsClientError> {
+        Ok(())
+    }
     fn runtime_state(&self) -> WorkerRuntimeState;
     async fn shutdown(&self);
 }
@@ -466,6 +474,20 @@ impl SpeechSynthesizer for SupervisedTtsClient {
         self.audio.set_volume(volume);
     }
 
+    fn set_output_device(&self, device_name: Option<String>) {
+        self.audio.set_output_device(device_name);
+    }
+
+    fn play_test_chime(
+        &self,
+        device_override: Option<String>,
+        volume_override: Option<f32>,
+    ) -> Result<(), TtsClientError> {
+        self.audio
+            .play_test_chime(device_override, volume_override)
+            .map_err(TtsClientError::WorkerError)
+    }
+
     fn runtime_state(&self) -> WorkerRuntimeState {
         self.state.read().clone()
     }
@@ -596,6 +618,20 @@ impl SpeechSynthesizer for HybridTtsClient {
 
     fn set_volume(&self, volume: f32) {
         self.audio.set_volume(volume);
+    }
+
+    fn set_output_device(&self, device_name: Option<String>) {
+        self.audio.set_output_device(device_name);
+    }
+
+    fn play_test_chime(
+        &self,
+        device_override: Option<String>,
+        volume_override: Option<f32>,
+    ) -> Result<(), TtsClientError> {
+        self.audio
+            .play_test_chime(device_override, volume_override)
+            .map_err(TtsClientError::WorkerError)
     }
 
     fn runtime_state(&self) -> WorkerRuntimeState {

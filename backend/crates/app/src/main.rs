@@ -168,8 +168,10 @@ async fn main() -> Result<()> {
     );
 
     let ocr_dir = cfg.workers_dir.join("ocr");
+    let resolved_ocr_py = resolve_python_for_worker(cfg.ocr_python.as_deref(), "ocr", &ocr_dir);
+    let ocr_py_exists = resolved_ocr_py.exists();
     let ocr_client = Arc::new(SupervisedOcrClient::new(OcrWorkerConfig {
-        python_exe: resolve_python_for_worker(cfg.ocr_python.as_deref(), "ocr", &ocr_dir),
+        python_exe: resolved_ocr_py,
         worker_script: ocr_dir.join("worker.py"),
         models_dir: cfg.models_dir.join("paddleocr"),
         preferred_device: "cuda".to_string(),
@@ -177,15 +179,20 @@ async fn main() -> Result<()> {
         request_timeout: Duration::from_secs(15),
     }));
 
-    let audio_player = create_default_audio_player(saved_settings.tts_volume);
+    let audio_player = create_default_audio_player(
+        saved_settings.tts_volume,
+        saved_settings.audio_output_device.clone(),
+    );
     let (timing_tx, timing_rx) = mpsc::channel(32);
 
     let tts_dir = cfg.workers_dir.join("tts");
+    let resolved_tts_py = resolve_python_for_worker(cfg.tts_python.as_deref(), "tts", &tts_dir);
+    let tts_py_exists = resolved_tts_py.exists();
     let initial_tts_mode = saved_settings.tts_execution_mode;
     let tts_client = Arc::new(HybridTtsClient::new(
         initial_tts_mode,
         TtsWorkerConfig {
-            python_exe: resolve_python_for_worker(cfg.tts_python.as_deref(), "tts", &tts_dir),
+            python_exe: resolved_tts_py,
             worker_script: tts_dir.join("worker.py"),
             models_dir: cfg.models_dir.join("tts"),
             execution_mode: initial_tts_mode,
@@ -219,13 +226,15 @@ async fn main() -> Result<()> {
         let coord_for_ocr = Arc::clone(&coordinator);
         let ev_for_ocr = events_tx.clone();
         tokio::spawn(async move {
-            if let Err(err) = ocr_for_ocr.initialize().await {
-                tracing::error!("OCR worker startup init failed: {err}");
-                let _ = ev_for_ocr.send(IpcServerMessage::PipelineError {
-                    code: "OCR_INIT_ERROR".into(),
-                    message_vi: format!("Lỗi khởi tạo mô hình OCR: {err}"),
-                    detail: Some(err.to_string()),
-                });
+            if ocr_py_exists {
+                if let Err(err) = ocr_for_ocr.initialize().await {
+                    tracing::error!("OCR worker startup init failed: {err}");
+                    let _ = ev_for_ocr.send(IpcServerMessage::PipelineError {
+                        code: "OCR_INIT_ERROR".into(),
+                        message_vi: format!("Lỗi khởi tạo mô hình OCR: {err}"),
+                        detail: Some(err.to_string()),
+                    });
+                }
             }
             let _ = ev_for_ocr.send(IpcServerMessage::WorkerStatus {
                 ocr_worker: ocr_for_ocr.runtime_state(),
@@ -239,17 +248,19 @@ async fn main() -> Result<()> {
         let coord_for_tts = Arc::clone(&coordinator);
         let ev_for_tts = events_tx.clone();
         tokio::spawn(async move {
-            if !initial_tts_mode.is_edge_online() {
-                // Brief stagger so OCR reserves its ~600MB CUDA context before TTS inspects free VRAM
-                tokio::time::sleep(Duration::from_millis(1200)).await;
-            }
-            if let Err(err) = tts_for_tts.initialize().await {
-                tracing::error!("TTS worker startup init failed: {err}");
-                let _ = ev_for_tts.send(IpcServerMessage::PipelineError {
-                    code: "TTS_INIT_ERROR".into(),
-                    message_vi: format!("Lỗi khởi tạo giọng đọc TTS: {err}"),
-                    detail: Some(err.to_string()),
-                });
+            if initial_tts_mode.is_edge_online() || tts_py_exists {
+                if !initial_tts_mode.is_edge_online() {
+                    // Brief stagger so OCR reserves its ~600MB CUDA context before TTS inspects free VRAM
+                    tokio::time::sleep(Duration::from_millis(1200)).await;
+                }
+                if let Err(err) = tts_for_tts.initialize().await {
+                    tracing::error!("TTS worker startup init failed: {err}");
+                    let _ = ev_for_tts.send(IpcServerMessage::PipelineError {
+                        code: "TTS_INIT_ERROR".into(),
+                        message_vi: format!("Lỗi khởi tạo giọng đọc TTS: {err}"),
+                        detail: Some(err.to_string()),
+                    });
+                }
             }
             let _ = ev_for_tts.send(IpcServerMessage::WorkerStatus {
                 ocr_worker: ocr_for_tts.runtime_state(),

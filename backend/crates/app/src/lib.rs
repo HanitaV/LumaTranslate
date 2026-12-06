@@ -157,6 +157,7 @@ impl PipelineCoordinator {
             current_subtitle: self.current_subtitle.read().clone(),
             provider_status: self.provider_status.read().clone(),
             overlay_capture_excluded: self.overlay_info.read().capture_excluded,
+            audio_devices: luma_audio::list_output_devices(),
         }
     }
 
@@ -589,6 +590,7 @@ impl IpcCommandHandler for PipelineCoordinator {
                 error: None,
                 state: Some(self.snapshot()),
                 monitors: None,
+                audio_devices: None,
                 history: None,
                 test_translation_result: None,
             },
@@ -600,12 +602,23 @@ impl IpcCommandHandler for PipelineCoordinator {
                         error: None,
                         state: None,
                         monitors: Some(mons),
+                        audio_devices: None,
                         history: None,
                         test_translation_result: None,
                     },
                     Err(e) => error_response(req_id, e.to_string()),
                 }
             }
+            IpcRequest::ListAudioDevices { .. } => IpcServerMessage::Response {
+                request_id: req_id,
+                ok: true,
+                error: None,
+                state: None,
+                monitors: None,
+                audio_devices: Some(luma_audio::list_output_devices()),
+                history: None,
+                test_translation_result: None,
+            },
             IpcRequest::UpsertRegion { region, .. } => {
                 let mons: Vec<MonitorInfo> = self.capturer.list_monitors().unwrap_or_default();
                 let validated = match validate_and_clamp_region(region, &mons) {
@@ -660,7 +673,11 @@ impl IpcCommandHandler for PipelineCoordinator {
             IpcRequest::UpdateSettings { settings, .. } => {
                 let prev_tts_mode = self.settings.read().tts_execution_mode;
                 let prev_tts_enabled = self.settings.read().tts_enabled;
+                let prev_audio_dev = self.settings.read().audio_output_device.clone();
                 self.tts.set_volume(settings.tts_volume);
+                if settings.audio_output_device != prev_audio_dev {
+                    self.tts.set_output_device(settings.audio_output_device.clone());
+                }
                 if prev_tts_enabled && !settings.tts_enabled {
                     self.tts.stop_all().await;
                 }
@@ -715,6 +732,7 @@ impl IpcCommandHandler for PipelineCoordinator {
                     error: None,
                     state: None,
                     monitors: None,
+                    audio_devices: None,
                     history: None,
                     test_translation_result: None,
                 }
@@ -737,6 +755,7 @@ impl IpcCommandHandler for PipelineCoordinator {
                         error: None,
                         state: None,
                         monitors: None,
+                        audio_devices: None,
                         history: None,
                         test_translation_result: Some(TranslationTestResult {
                             provider: kind.display_name().to_string(),
@@ -748,12 +767,50 @@ impl IpcCommandHandler for PipelineCoordinator {
                     Err(e) => error_response(req_id, e.user_message_vi()),
                 }
             }
-            IpcRequest::TestTts { text, .. } => {
+            IpcRequest::TestTts {
+                text,
+                device_override,
+                volume_override,
+                mode_override,
+                chime_only,
+                ..
+            } => {
+                if let Some(ref dev) = device_override {
+                    let normalized = Some(dev.trim().to_string())
+                        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"));
+                    self.tts.set_output_device(normalized);
+                }
+                if let Some(vol) = volume_override {
+                    self.tts.set_volume(vol);
+                }
+                if let Some(mode) = mode_override {
+                    let _ = self.tts.set_execution_mode(mode).await;
+                }
+
+                if chime_only == Some(true) {
+                    return match self.tts.play_test_chime(device_override, volume_override) {
+                        Ok(()) => IpcServerMessage::Response {
+                            request_id: req_id,
+                            ok: true,
+                            error: None,
+                            state: None,
+                            monitors: None,
+                            audio_devices: None,
+                            history: None,
+                            test_translation_result: None,
+                        },
+                        Err(e) => error_response(
+                            req_id,
+                            format!("Không thể phát âm thanh thử nghiệm ra thiết bị đã chọn: {e}"),
+                        ),
+                    };
+                }
+
                 let sample = text
                     .as_deref()
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
-                    .unwrap_or("Xin chào! Giọng đọc tiếng Việt LumaTranslate đang hoạt động tốt.");
+                    .unwrap_or("Xin chào! Thiết bị âm thanh đầu ra của LumaTranslate đang hoạt động tốt.");
                 match self.tts.speak_latest(sample).await {
                     Ok(_) => IpcServerMessage::Response {
                         request_id: req_id,
@@ -761,13 +818,30 @@ impl IpcCommandHandler for PipelineCoordinator {
                         error: None,
                         state: None,
                         monitors: None,
+                        audio_devices: None,
                         history: None,
                         test_translation_result: None,
                     },
-                    Err(e) => error_response(
-                        req_id,
-                        format!("Không thể phát giọng đọc thử nghiệm: {e}"),
-                    ),
+                    Err(e) => {
+                        // If offline during first-run setup, fall back to built-in pure-Rust chime so speaker testing still works!
+                        if self.tts.play_test_chime(device_override, volume_override).is_ok() {
+                            IpcServerMessage::Response {
+                                request_id: req_id,
+                                ok: true,
+                                error: None,
+                                state: None,
+                                monitors: None,
+                                audio_devices: None,
+                                history: None,
+                                test_translation_result: None,
+                            }
+                        } else {
+                            error_response(
+                                req_id,
+                                format!("Không thể phát giọng đọc thử nghiệm: {e}"),
+                            )
+                        }
+                    }
                 }
             }
             IpcRequest::QueryHistory {
@@ -785,6 +859,7 @@ impl IpcCommandHandler for PipelineCoordinator {
                     error: None,
                     state: None,
                     monitors: None,
+                    audio_devices: None,
                     history: Some(entries),
                     test_translation_result: None,
                 },
@@ -806,6 +881,7 @@ impl IpcCommandHandler for PipelineCoordinator {
                     error: None,
                     state: None,
                     monitors: None,
+                    audio_devices: None,
                     history: None,
                     test_translation_result: None,
                 }
@@ -838,6 +914,7 @@ fn ok_state_response(request_id: u64, state: AppStateSnapshot) -> IpcServerMessa
         error: None,
         state: Some(state),
         monitors: None,
+        audio_devices: None,
         history: None,
         test_translation_result: None,
     }
@@ -850,11 +927,15 @@ fn error_response(request_id: u64, message: String) -> IpcServerMessage {
         error: Some(message),
         state: None,
         monitors: None,
+        audio_devices: None,
         history: None,
         test_translation_result: None,
     }
 }
 
-pub fn create_default_audio_player(initial_volume: f32) -> Arc<AudioPlayer> {
-    Arc::new(AudioPlayer::new(initial_volume))
+pub fn create_default_audio_player(
+    initial_volume: f32,
+    initial_device: Option<String>,
+) -> Arc<AudioPlayer> {
+    Arc::new(AudioPlayer::new_with_device(initial_volume, initial_device))
 }

@@ -277,6 +277,16 @@ impl SpeechSynthesizer for RecordingTtsMock {
 
     fn set_volume(&self, _volume: f32) {}
 
+    fn set_output_device(&self, _device_id: Option<String>) {}
+
+    fn play_test_chime(
+        &self,
+        _device_override: Option<String>,
+        _volume_override: Option<f32>,
+    ) -> Result<(), TtsClientError> {
+        Ok(())
+    }
+
     fn runtime_state(&self) -> WorkerRuntimeState {
         WorkerRuntimeState {
             ready: true,
@@ -687,6 +697,92 @@ async fn resumes_translation_cleanly_after_stop_and_start_and_region_edit() {
         ],
         "Session 2 must immediately resume translating after Stop -> Start!"
     );
+
+    coord.shutdown_all().await;
+    let _ = std::fs::remove_file(&db_path);
+}
+
+#[tokio::test]
+async fn audio_device_enumeration_chime_test_and_overlay_theme_persistence_work() {
+    let db_path = std::env::temp_dir().join(format!("luma_int_4_{}.db", std::process::id()));
+    let _ = std::fs::remove_file(&db_path);
+    let store = Arc::new(LumaStore::open_at_path(db_path.clone(), 32).unwrap());
+
+    let capturer = Arc::new(ScriptedCapturer::new());
+    let ocr = Arc::new(ScriptedOcrBackend::new());
+    let cloud = Arc::new(ControlledCloudProvider::new());
+    let translator = Arc::new(CloudTranslationManager::new(Arc::clone(&store)));
+    translator.register_custom_provider(TranslationProviderKind::Edge, cloud);
+    let tts = Arc::new(RecordingTtsMock::new());
+
+    let (events_tx, _) = broadcast::channel(32);
+    let coord = PipelineCoordinator::new(
+        Arc::clone(&store),
+        capturer,
+        ocr,
+        translator,
+        tts,
+        events_tx,
+        CancellationToken::new(),
+        None,
+    );
+    let adapter = CoordinatorIpcAdapter(Arc::clone(&coord));
+
+    let list_resp = adapter
+        .handle_request(IpcRequest::ListAudioDevices { request_id: 10 })
+        .await;
+    match list_resp {
+        IpcServerMessage::Response {
+            ok, audio_devices, ..
+        } => {
+            assert!(ok);
+            assert!(audio_devices.is_some());
+        }
+        other => panic!("Unexpected ListAudioDevices response: {other:?}"),
+    }
+
+    let chime_resp = adapter
+        .handle_request(IpcRequest::TestTts {
+            request_id: 11,
+            text: None,
+            device_override: Some("default".into()),
+            volume_override: Some(0.85),
+            mode_override: None,
+            chime_only: Some(true),
+        })
+        .await;
+    match chime_resp {
+        IpcServerMessage::Response { ok, .. } => assert!(ok),
+        other => panic!("Unexpected TestTts chime response: {other:?}"),
+    }
+
+    let mut custom_settings = AppSettings::default();
+    custom_settings.audio_output_device = Some("Speakers (Realtek Audio)".into());
+    custom_settings.overlay.theme = "anime_cute".into();
+    custom_settings.overlay.background_opacity = 0.0;
+    custom_settings.overlay.text_color = "sakura_pink".into();
+
+    let save_resp = adapter
+        .handle_request(IpcRequest::UpdateSettings {
+            request_id: 12,
+            settings: custom_settings,
+        })
+        .await;
+    match save_resp {
+        IpcServerMessage::Response {
+            ok, state: Some(s), ..
+        } => {
+            assert!(ok);
+            assert_eq!(
+                s.settings.audio_output_device.as_deref(),
+                Some("Speakers (Realtek Audio)")
+            );
+            assert_eq!(s.settings.overlay.theme, "anime_cute");
+            assert_eq!(s.settings.overlay.background_opacity, 0.0);
+            assert_eq!(s.settings.overlay.text_color, "sakura_pink");
+        }
+        other => panic!("Unexpected UpdateSettings response: {other:?}"),
+    }
 
     coord.shutdown_all().await;
     let _ = std::fs::remove_file(&db_path);

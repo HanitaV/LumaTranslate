@@ -1,9 +1,12 @@
 //! Low-latency in-memory Windows WASAPI audio player coordinated by the Rust backend.
-//! Supports streaming mono `f32` PCM chunks, volume control, and instant interruption
-//! when a newer subtitle supersedes the active utterance.
+//! Supports enumerating output devices, live device switching, streaming mono/stereo `f32` PCM,
+//! built-in offline chime testing, volume control, and instant interruption.
 
+use luma_core::AudioOutputDeviceInfo;
 use parking_lot::Mutex;
+use rodio::cpal::traits::{DeviceTrait, HostTrait};
 use rodio::{buffer::SamplesBuffer, Decoder, OutputStream, OutputStreamHandle, Sink, Source};
+use std::collections::HashSet;
 use std::io::Cursor;
 use std::sync::mpsc;
 use std::thread;
@@ -15,6 +18,97 @@ pub enum AudioError {
     PlaybackUnavailable,
     #[error("Audio decode error: {0}")]
     DecodeFailed(String),
+}
+
+/// Enumerate all active Windows WASAPI audio output devices via `rodio::cpal`.
+pub fn list_output_devices() -> Vec<AudioOutputDeviceInfo> {
+    let host = rodio::cpal::default_host();
+    let default_name = host
+        .default_output_device()
+        .and_then(|d| d.name().ok())
+        .unwrap_or_default();
+
+    let mut seen = HashSet::new();
+    let mut list = Vec::new();
+
+    if let Ok(devices) = host.output_devices() {
+        for dev in devices {
+            if let Ok(name) = dev.name() {
+                let trimmed = name.trim().to_string();
+                if trimmed.is_empty() || !seen.insert(trimmed.clone()) {
+                    continue;
+                }
+                let is_default = !default_name.is_empty() && trimmed == default_name.trim();
+                list.push(AudioOutputDeviceInfo {
+                    id: trimmed.clone(),
+                    name: trimmed,
+                    is_default,
+                });
+            }
+        }
+    }
+
+    list.sort_by(|a, b| b.is_default.cmp(&a.is_default).then_with(|| a.name.cmp(&b.name)));
+    list
+}
+
+/// Synthesize a warm, pleasant 4-note stereo chime (`C5 - E5 - G5 - C6`) in pure Rust (0 network/Python needed).
+pub fn synthesize_pleasant_test_chime(sample_rate: u32) -> Vec<f32> {
+    let sr = sample_rate.max(24000) as f32;
+    let total_secs = 0.92f32;
+    let total_samples = (sr * total_secs) as usize;
+    let notes: [(f32, f32, f32); 4] = [
+        (523.25, 0.00, 0.34), // C5
+        (659.25, 0.13, 0.36), // E5
+        (783.99, 0.26, 0.38), // G5
+        (1046.50, 0.39, 0.50), // C6
+    ];
+
+    let mut pcm = vec![0.0f32; total_samples];
+    for (idx, sample_slot) in pcm.iter_mut().enumerate() {
+        let t = idx as f32 / sr;
+        let mut acc = 0.0f32;
+        for &(freq, start, dur) in &notes {
+            if t >= start && t <= start + dur {
+                let dt = t - start;
+                let attack = (dt / 0.012).min(1.0);
+                let decay = (-dt * 6.2).exp();
+                let env = attack * decay;
+                let fundamental = (2.0 * std::f32::consts::PI * freq * dt).sin();
+                let overtone = 0.22 * (2.0 * std::f32::consts::PI * (freq * 2.0) * dt).sin();
+                acc += 0.28 * env * (fundamental + overtone);
+            }
+        }
+        *sample_slot = acc.clamp(-0.95, 0.95);
+    }
+    pcm
+}
+
+fn open_output_stream_by_name(device_id: Option<&str>) -> Option<(OutputStream, OutputStreamHandle)> {
+    let requested = device_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"));
+
+    if let Some(target_name) = requested {
+        let host = rodio::cpal::default_host();
+        if let Ok(mut devices) = host.output_devices() {
+            if let Some(matched) = devices.find(|d| {
+                d.name()
+                    .map(|n| n.trim().eq_ignore_ascii_case(target_name))
+                    .unwrap_or(false)
+            }) {
+                if let Ok(pair) = OutputStream::try_from_device(&matched) {
+                    return Some(pair);
+                }
+            }
+        }
+        tracing::warn!(
+            device = target_name,
+            "Requested audio output device unavailable; falling back to Windows system default"
+        );
+    }
+
+    OutputStream::try_default().ok()
 }
 
 /// Decode an in-memory MP3 buffer into `(sample_rate, channels, f32_samples)` using pure-Rust `rodio`/`symphonia`.
@@ -37,13 +131,22 @@ pub fn decode_mp3_to_f32(mp3_bytes: Vec<u8>) -> Result<(u32, u16, Vec<f32>), Aud
 }
 
 enum AudioCmd {
-    BeginUtterance { utterance_id: u64, volume: f32 },
+    BeginUtterance {
+        utterance_id: u64,
+        volume: f32,
+    },
     AppendSamples {
         utterance_id: u64,
         sample_rate: u32,
         channels: u16,
         samples: Vec<f32>,
     },
+    PlayTestChime {
+        device_override: Option<String>,
+        volume: f32,
+        reply: mpsc::SyncSender<Result<(), String>>,
+    },
+    SetOutputDevice(Option<String>),
     SetVolume(f32),
     StopCurrent,
     Shutdown,
@@ -53,19 +156,26 @@ pub struct AudioPlayer {
     tx: mpsc::Sender<AudioCmd>,
     active_utterance: Mutex<u64>,
     volume: Mutex<f32>,
+    selected_device: Mutex<Option<String>>,
     has_device: bool,
 }
 
 impl AudioPlayer {
     pub fn new(initial_volume: f32) -> Self {
+        Self::new_with_device(initial_volume, None)
+    }
+
+    pub fn new_with_device(initial_volume: f32, initial_device: Option<String>) -> Self {
         let (tx, rx) = mpsc::channel::<AudioCmd>();
         let (init_tx, init_rx) = mpsc::sync_channel::<bool>(1);
+        let start_dev = initial_device.clone();
 
         thread::Builder::new()
             .name("luma-wasapi-audio".to_string())
             .spawn(move || {
-                let stream_pair: Option<(OutputStream, OutputStreamHandle)> =
-                    OutputStream::try_default().ok();
+                let mut active_device_name: Option<String> = start_dev;
+                let mut stream_pair: Option<(OutputStream, OutputStreamHandle)> =
+                    open_output_stream_by_name(active_device_name.as_deref());
                 let _ = init_tx.send(stream_pair.is_some());
 
                 let mut current_sink: Option<Sink> = None;
@@ -83,6 +193,9 @@ impl AudioPlayer {
                             }
                             current_utterance = utterance_id;
                             current_volume = volume.clamp(0.0, 1.5);
+                            if stream_pair.is_none() {
+                                stream_pair = open_output_stream_by_name(active_device_name.as_deref());
+                            }
                             if let Some((_, ref handle)) = stream_pair {
                                 if let Ok(sink) = Sink::try_new(handle) {
                                     sink.set_volume(current_volume);
@@ -114,6 +227,48 @@ impl AudioPlayer {
                                     samples,
                                 );
                                 sink.append(buf);
+                            }
+                        }
+                        AudioCmd::PlayTestChime {
+                            device_override,
+                            volume,
+                            reply,
+                        } => {
+                            if let Some(old_sink) = current_sink.take() {
+                                old_sink.stop();
+                            }
+                            let target_dev = device_override.or_else(|| active_device_name.clone());
+                            if target_dev != active_device_name || stream_pair.is_none() {
+                                active_device_name = target_dev;
+                                stream_pair = open_output_stream_by_name(active_device_name.as_deref());
+                            }
+                            if let Some((_, ref handle)) = stream_pair {
+                                match Sink::try_new(handle) {
+                                    Ok(sink) => {
+                                        sink.set_volume(volume.clamp(0.05, 1.5));
+                                        let chime = synthesize_pleasant_test_chime(48000);
+                                        sink.append(SamplesBuffer::new(1, 48000, chime));
+                                        current_sink = Some(sink);
+                                        let _ = reply.send(Ok(()));
+                                    }
+                                    Err(e) => {
+                                        let _ = reply.send(Err(format!("Không thể tạo luồng phát âm thanh: {e}")));
+                                    }
+                                }
+                            } else {
+                                let _ = reply.send(Err("Không tìm thấy thiết bị loa/tai nghe khả dụng trên Windows.".into()));
+                            }
+                        }
+                        AudioCmd::SetOutputDevice(new_dev) => {
+                            let normalized = new_dev
+                                .map(|s| s.trim().to_string())
+                                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"));
+                            if normalized != active_device_name {
+                                if let Some(old_sink) = current_sink.take() {
+                                    old_sink.stop();
+                                }
+                                active_device_name = normalized;
+                                stream_pair = open_output_stream_by_name(active_device_name.as_deref());
                             }
                         }
                         AudioCmd::SetVolume(vol) => {
@@ -148,12 +303,37 @@ impl AudioPlayer {
             tx,
             active_utterance: Mutex::new(0),
             volume: Mutex::new(initial_volume.clamp(0.0, 1.5)),
+            selected_device: Mutex::new(initial_device),
             has_device,
         }
     }
 
     pub fn has_audio_device(&self) -> bool {
         self.has_device
+    }
+
+    pub fn set_output_device(&self, device_name: Option<String>) {
+        *self.selected_device.lock() = device_name.clone();
+        let _ = self.tx.send(AudioCmd::SetOutputDevice(device_name));
+    }
+
+    pub fn play_test_chime(
+        &self,
+        device_override: Option<String>,
+        volume_override: Option<f32>,
+    ) -> Result<(), String> {
+        let vol = volume_override.unwrap_or_else(|| *self.volume.lock());
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        self.tx
+            .send(AudioCmd::PlayTestChime {
+                device_override,
+                volume: vol,
+                reply: reply_tx,
+            })
+            .map_err(|_| "Luồng âm thanh nền không phản hồi.".to_string())?;
+        reply_rx
+            .recv()
+            .map_err(|_| "Không nhận được phản hồi từ luồng âm thanh.".to_string())?
     }
 
     pub fn begin_utterance(&self, utterance_id: u64) -> Result<(), AudioError> {

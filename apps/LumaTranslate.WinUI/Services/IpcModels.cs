@@ -62,13 +62,25 @@ public sealed class MonitorInfoDto
     public bool IsPrimary { get; set; }
 }
 
+public sealed class AudioOutputDeviceDto
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = string.Empty;
+
+    [JsonPropertyName("name")]
+    public string Name { get; set; } = string.Empty;
+
+    [JsonPropertyName("is_default")]
+    public bool IsDefault { get; set; }
+}
+
 public sealed class OverlaySettingsDto
 {
     [JsonPropertyName("font_size")]
     public double FontSize { get; set; } = 24.0;
 
     [JsonPropertyName("opacity")]
-    public double Opacity { get; set; } = 0.85;
+    public double Opacity { get; set; } = 0.95;
 
     [JsonPropertyName("x")]
     public int X { get; set; } = 260;
@@ -80,10 +92,22 @@ public sealed class OverlaySettingsDto
     public uint Width { get; set; } = 960;
 
     [JsonPropertyName("height")]
-    public uint Height { get; set; } = 150;
+    public uint Height { get; set; } = 155;
 
     [JsonPropertyName("locked_click_through")]
-    public bool LockedClickThrough { get; set; } = true;
+    public bool LockedClickThrough { get; set; } = false;
+
+    [JsonPropertyName("theme")]
+    public string Theme { get; set; } = "classic_dark";
+
+    [JsonPropertyName("background_opacity")]
+    public double BackgroundOpacity { get; set; } = 0.78;
+
+    [JsonPropertyName("show_border")]
+    public bool ShowBorder { get; set; } = true;
+
+    [JsonPropertyName("text_color")]
+    public string TextColor { get; set; } = "white";
 
     public OverlaySettingsDto Clone() => new()
     {
@@ -94,6 +118,10 @@ public sealed class OverlaySettingsDto
         Width = Width,
         Height = Height,
         LockedClickThrough = LockedClickThrough,
+        Theme = Theme,
+        BackgroundOpacity = BackgroundOpacity,
+        ShowBorder = ShowBorder,
+        TextColor = TextColor,
     };
 
     public bool ContentEquals(OverlaySettingsDto? other)
@@ -109,7 +137,11 @@ public sealed class OverlaySettingsDto
             && Y == other.Y
             && Width == other.Width
             && Height == other.Height
-            && LockedClickThrough == other.LockedClickThrough;
+            && LockedClickThrough == other.LockedClickThrough
+            && string.Equals(Theme, other.Theme, StringComparison.OrdinalIgnoreCase)
+            && Math.Abs(BackgroundOpacity - other.BackgroundOpacity) < 0.005
+            && ShowBorder == other.ShowBorder
+            && string.Equals(TextColor, other.TextColor, StringComparison.OrdinalIgnoreCase);
     }
 }
 
@@ -156,6 +188,9 @@ public sealed class AppSettingsDto
 
     [JsonPropertyName("tts_execution_mode")]
     public string TtsExecutionMode { get; set; } = "edge_hoaimy";
+
+    [JsonPropertyName("audio_output_device")]
+    public string? AudioOutputDevice { get; set; }
 
     [JsonPropertyName("overlay")]
     public OverlaySettingsDto Overlay { get; set; } = new();
@@ -330,6 +365,9 @@ public sealed class AppStateSnapshotDto
 
     [JsonPropertyName("overlay_capture_excluded")]
     public bool OverlayCaptureExcluded { get; set; } = true;
+
+    [JsonPropertyName("audio_devices")]
+    public List<AudioOutputDeviceDto> AudioDevices { get; set; } = [];
 }
 
 public sealed class IpcServerEnvelope
@@ -351,6 +389,9 @@ public sealed class IpcServerEnvelope
 
     [JsonPropertyName("monitors")]
     public List<MonitorInfoDto>? Monitors { get; set; }
+
+    [JsonPropertyName("audio_devices")]
+    public List<AudioOutputDeviceDto>? AudioDevices { get; set; }
 
     [JsonPropertyName("history")]
     public List<HistoryEntryDto>? History { get; set; }

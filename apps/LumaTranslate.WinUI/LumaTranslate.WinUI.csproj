@@ -43,6 +43,7 @@
     <PublishReadyToRun Condition="'$(Configuration)' != 'Debug'">True</PublishReadyToRun>
     <PublishTrimmed>False</PublishTrimmed>
     <CsWinRTAotWarningLevel Condition="'$(PublishAot)' != 'true'">0</CsWinRTAotWarningLevel>
+    <NoWarn>$(NoWarn);CsWinRT1032</NoWarn>
   </PropertyGroup>
 
   <!-- Prevent Crossgen2 from reusing stale R2R assemblies (e.g. WinRT.Runtime.dll / Microsoft.Windows.SDK.NET.dll)
